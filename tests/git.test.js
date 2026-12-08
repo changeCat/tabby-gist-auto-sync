@@ -9,6 +9,43 @@ const { Github, filename } = require('../src/github')
 const network = require('../src/network')
 const { EventEmitter } = require('events')
 const { Readable } = require('stream')
+const { curlGit } = require('../src/curl')
+
+const gitRoot = 'https://gist.github.com/' + 'e'.repeat(32) + '.git'
+const discover = gitRoot + '/info/refs?service=git-receive-pack'
+const submit = gitRoot + '/git-receive-pack'
+
+test('Windows direct discovery reset selects native transport for this Gist upload only', async () => {
+    const reset = Object.assign(Error('fixture reset'), {code:'net::ERR_CONNECTION_RESET'})
+    const calls = []
+    const primary = async () => { throw reset }
+    const native = async (url, method, headers, body) => { calls.push([url, method, headers, body]); return { status:200 } }
+    const auth = { Authorization:'Basic FIXTURE' }, data = Buffer.from([0,1,255])
+    const send = network.createTransport('', primary, native, async () => true)
+    await send(discover, 'GET', auth)
+    await send(submit, 'POST', auth, data)
+    await assert.rejects(send(submit, 'POST', auth, data), reset)
+    assert.deepEqual(calls, [[discover,'GET',auth,undefined], [submit,'POST',auth,data]])
+    for (const [proxy, direct] of [['http://localhost:1080',true], ['',false]]) {
+        await assert.rejects(network.createTransport(proxy, primary, native, async () => direct)(discover,'GET',auth), reset)
+    }
+    assert.equal(calls.length, 2)
+})
+test('native Git transport keeps credentials and Gist ID out of argv and preserves binary bytes', async () => {
+    const secret = 'Basic SAMPLE', body = Buffer.from([0,10,255])
+    let filename
+    const execute = async (args, config) => {
+        assert.ok(!args.join(' ').includes(secret))
+        assert.ok(!args.join(' ').includes(gitRoot))
+        assert.ok(config.includes(submit) && config.includes('Authorization: ' + secret))
+        filename = args[args.indexOf('--data-binary') + 1].slice(1)
+        assert.deepEqual(fs.readFileSync(filename), body)
+        return Buffer.concat([body, Buffer.from('\n200')])
+    }
+    assert.deepEqual((await curlGit(submit, 'POST', { Authorization:secret }, body, execute)).bytes, body)
+    assert.equal(fs.existsSync(filename), false)
+    await assert.rejects(curlGit(discover,'GET',{},undefined,async () => Buffer.from('\n401')), /HTTP 401/)
+})
 
 function electronFixture(send) {
     return { getCurrentWebContents: () => ({ session: {} }), net: { request(options) {

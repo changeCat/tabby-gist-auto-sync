@@ -6,7 +6,7 @@ const filename = 'tabby-vault.json'
 const sha = bytes => createHash('sha1').update(bytes).digest()
 const stale = () => new Error('云端版本已变化，本次写入已取消。请重新检查同步。')
 
-const { request } = require('./network')
+const { createTransport } = require('./network')
 function packet(bytes) {
     return Buffer.concat([Buffer.from((bytes.length + 4).toString(16).padStart(4, '0')), bytes])
 }
@@ -45,9 +45,9 @@ function updateBody(old, ref, content) {
     return { head, bytes: Buffer.concat([command, Buffer.from('0000'), pack, sha(pack)]) }
 }
 class Github {
-    constructor(token, transport = request, proxy = '') {
+    constructor(token, transport, proxy = '') {
         this.token = token
-        this.request = (url, method, headers, body) => transport(url, method, headers, body, proxy)
+        this.request = transport || createTransport(proxy)
     }
     api(path, method = 'GET', body, headers = {}) {
         return this.request('https://api.github.com/gists' + path, method, {

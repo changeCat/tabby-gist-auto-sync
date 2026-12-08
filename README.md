@@ -15,7 +15,7 @@
 
 ## 同步策略
 
-如果绑定成功但上传时提示连接重置，可在「同步代理」中填写本机可用的 HTTP、HTTPS 或 SOCKS5 代理（例如 `http://127.0.0.1:10808`），点「保存并检查」，再点「立即同步」。Gist 查询使用 `api.github.com`，Git 上传使用 `gist.github.com`，大文件还会访问 `gist.githubusercontent.com`。留空使用 Tabby 的 Electron 网络会话。代理设置仅保存在本机。
+「同步代理」留空时使用 Tabby 的网络会话。Windows 直连上传前，如果读取可写分支的连接被重置，插件会用系统自带的 curl 通过 HTTPS 直连重试这次查询，成功后再校验云端版本并提交。写入请求不会因断线而自动重发。需要代理时可填写本机的 HTTP、HTTPS 或 SOCKS5 地址，点「保存并检查」，再点「立即同步」。插件会遵循已配置的代理。Gist 查询使用 `api.github.com`，Git 上传使用 `gist.github.com`，大文件还会访问 `gist.githubusercontent.com`。
 
 | 策略 | 行为 |
 | --- | --- |
