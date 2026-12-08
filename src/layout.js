@@ -1,0 +1,71 @@
+'use strict'
+const template = `<h3>Gist 同步</h3>
+<section class="panel" *ngIf="!state; else connected">
+  <h4>绑定已有 Gist</h4>
+  <p>手动创建 Secret Gist，文件名填 <code>tabby-sync.enc</code>，内容填 <code>init</code>。其他设备绑定相同的 ID。</p>
+  <label>Gist ID<input class="form-control" [(ngModel)]="id" autocomplete="off"></label>
+  <label>GitHub 令牌<input class="form-control" type="password" [(ngModel)]="token" autocomplete="off" placeholder="Gists 读写权限"></label>
+  <label>加密密码<input class="form-control" type="password" [(ngModel)]="password" autocomplete="off" placeholder="至少 12 位，各设备使用相同密码"></label>
+  <button class="btn btn-primary" [disabled]="s.busy || !id.trim() || !token.trim() || password.length < 12" (click)="connect()">验证并绑定</button>
+</section>
+<ng-template #connected>
+  <section class="panel rowline">
+    <div><h4>自动同步</h4><p>配置变更时自动同步，启动和返回窗口时检查云端。</p></div>
+    <button class="switch" role="switch" aria-label="自动同步" [attr.aria-checked]="state.enabled" [disabled]="s.busy" (click)="preference('enabled', !state.enabled)"><span></span></button>
+  </section>
+  <section class="panel">
+    <label for="gist-strategy">同步策略</label>
+    <p>{{state.strategy === 'push' ? '以本机为准，覆盖云端差异。' : state.strategy === 'pull' ? '以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
+    <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="preference('strategy', strategy.value); strategy.value = state.strategy">
+      <option value="merge">正常合并（推荐）</option><option value="push">强制上传</option><option value="pull">强制下载</option>
+    </select>
+    <div class="actions"><button class="btn btn-primary" [disabled]="s.busy || !m.observed" (click)="act('sync')">立即同步</button>
+    <button class="btn btn-secondary" [disabled]="s.busy" (click)="inspect()">检查差异</button></div>
+  </section>
+  <div class="versions">
+    <section class="panel"><small>本地版本</small><strong>{{ state.synced ? 'v' + state.synced.version : '尚未同步' }}</strong>
+      <small>{{ state.base && s.configHash !== state.base.local ? '本机有待同步修改' : (state.synced?.time | date:'yyyy/MM/dd HH:mm:ss') }}</small></section>
+    <section class="panel"><small>远端版本</small><strong>{{ m.remoteVersion ? 'v' + m.remoteVersion.version : m.observed ? '待初始化' : '待检查' }}</strong>
+      <small>{{ m.remoteVersion?.time | date:'yyyy/MM/dd HH:mm:ss' }}</small></section>
+  </div>
+  <section class="panel" *ngIf="m.conflicts.length || editor">
+    <h4>冲突检查</h4><p>可保留整份本机或云端配置，也可逐项处理后合并。</p>
+    <div class="actions"><button class="btn btn-secondary" [disabled]="s.busy" (click)="act('push')">强制上传</button>
+    <button class="btn btn-secondary" [disabled]="s.busy" (click)="act('pull')">强制下载</button>
+    <button class="btn btn-primary" [disabled]="s.busy || !m.conflicts.length" (click)="review()">逐项检查（{{m.conflicts.length}}）</button></div>
+    <div *ngIf="editor"><article *ngFor="let r of editor.rows">
+      <h5>{{ r.path }}</h5><details><summary>共同版本</summary><pre>{{r.original}}</pre></details>
+      <div class="versions"><div><small>本机</small><pre>{{r.local}}</pre></div><div><small>云端</small><pre>{{r.cloud}}</pre></div></div>
+      <select class="form-control" [(ngModel)]="r.side" aria-label="冲突处理"><option value="">请选择</option><option value="local">保留本机值</option><option value="cloud">保留云端值</option><option value="custom">编辑 JSON 值</option></select>
+      <textarea *ngIf="r.side === 'custom'" class="form-control" [(ngModel)]="r.text" rows="4" aria-label="自定义 JSON"></textarea>
+    </article><div class="actions"><button class="btn btn-primary" [disabled]="s.busy" (click)="resolve()">应用处理结果并合并</button>
+    <button class="btn btn-secondary" (click)="editor = null">取消编辑</button></div></div>
+  </section>
+  <section class="panel"><h4>同步历史</h4><p *ngIf="!state.events?.length">尚无本机同步记录</p>
+    <div class="scroll"><div class="event" *ngFor="let e of state.events"><i></i><div>{{e.operation}} <small>v{{e.version}}</small><small class="block">{{e.time | date:'yyyy/MM/dd HH:mm:ss'}}</small></div></div></div>
+  </section>
+  <section class="panel"><h4>云端历史版本</h4><label>保留数量（当前版本另计，0–100）</label>
+    <div class="actions"><input class="form-control count" type="number" aria-label="历史版本保留数量" min="0" max="100" [ngModel]="newCount ?? m.keep" (ngModelChange)="newCount = $event">
+    <button class="btn btn-secondary" [disabled]="s.busy || newCount == null || newCount === m.keep || !m.observed" (click)="act('keep')">保存数量</button></div>
+    <div class="scroll"><div class="rowline history" *ngFor="let v of m.history | slice:1">
+    <span>v{{v.version}} · {{v.operation}} <small>{{v.time | date:'yyyy/MM/dd HH:mm:ss'}}</small></span>
+    <button class="btn btn-link" [disabled]="s.busy" (click)="act('restore', v.id)">恢复</button></div></div>
+  </section>
+  <section class="panel rowline"><div><small>已绑定 Gist</small><code class="block">{{state.id}}</code></div><button class="btn btn-secondary" [disabled]="s.busy" (click)="disconnect()">断开连接</button></section>
+</ng-template>
+<p aria-live="polite">{{s.busy ? '处理中…' : m.message}}</p><p *ngIf="s.error" class="text-danger">{{s.error}}</p>`
+const styles = `:host { display:block; width:100%; max-width:880px; }
+h3 { margin:0 0 16px; } h4,label { font-size:14px; font-weight:600; margin:0; } h5 { font-size:14px; }
+.panel { border:1px solid rgba(132,150,175,.23); border-radius:10px; padding:16px; margin:0 0 12px; background:rgba(108,127,155,.055); }
+p,small { font-size:12px; opacity:.8; } p { margin:4px 0 0; } label,.block,strong { display:block; } .form-control { margin:7px 0; }
+.panel + p { margin:10px 0; } .rowline,.actions,.event { display:flex; align-items:center; gap:10px; }
+.rowline { justify-content:space-between; } .actions { margin-top:10px; flex-wrap:wrap; }
+.switch { flex:none; width:37px; height:21px; border:0; border-radius:12px; padding:3px; background:#718098; }
+.switch span { display:block; border-radius:50%; width:15px; height:15px; background:#151a22; transition:transform .15s; }
+.switch[aria-checked=true] { background:#32b8f5; } .switch[aria-checked=true] span { transform:translateX(16px); }
+.versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } strong { font-size:18px; margin:6px 0 2px; }
+.scroll { max-height:205px; overflow:auto; } .event,.history,article { border-top:1px solid rgba(132,150,175,.18); margin-top:8px; padding-top:8px; }
+.event i { border-radius:50%; background:#26bf75; width:8px; height:8px; flex:none; } .count { width:100px; }
+pre { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; } code { overflow-wrap:anywhere; }
+@media(max-width:520px){ .versions { grid-template-columns:1fr; } .rowline { flex-wrap:wrap; } }`
+module.exports = { template, styles }

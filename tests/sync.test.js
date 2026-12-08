@@ -1,0 +1,176 @@
+'use strict'
+const { test } = require('node:test')
+const assert = require('node:assert/strict')
+const { Sync } = require('../src/sync')
+const { hash, portable, seal, unseal, snapshot, applyToLocal } = require('../src/model')
+const yaml = require('js-yaml')
+
+const password = 'example-sync-password'
+const data = n => ({ version: 4, profiles: [{ id: 'demo', name: n }] })
+const inputs = { token: 'demo-token', password, id: 'a'.repeat(32) }
+function cloud() {
+    return {
+        head: 0, writes: 0, content: null,
+        async read(id, etag) {
+            if (etag === String(this.head)) return null
+            return { head: this.head, content: this.content, etag: String(this.head) }
+        },
+        async write(id, expected, content) {
+            assert.equal(expected, this.head)
+            this.content = content; this.writes++
+            return ++this.head
+        }
+    }
+}
+function client(api, initial = 'A') {
+    const config = {
+        data: { ...data(initial), configSync: { token: 'local-token' }, vault: 'only-here' },
+        readRaw() { return yaml.dump(this.data) },
+        async writeRaw(raw) { this.data = yaml.load(raw) },
+        requestRestart() {}
+    }
+    const device = { read() { return this.state }, save(s) { this.state = s }, protect: JSON.stringify, unlock: JSON.parse }
+    return new Sync(config, device, () => api)
+}
+async function start(device) {
+    await device.connect(inputs)
+    device.device.state.enabled = true
+    if (!device.remoteVersion) await device.run({ type: 'keep', count: 2 })
+    await device.run()
+}
+test('首次绑定、双向同步、无改动检查和离线重启', async () => {
+    const api = cloud(), a = client(api), b = client(api, 'B')
+    await start(a)
+    await start(b)
+    assert.ok(b.conflicts.length)
+    assert.deepEqual(b.local(), data('B'))
+    await b.run({ ...b.observed, type: 'pull' })
+    assert.deepEqual(b.local(), data('A'))
+    assert.equal(b.config.data.vault, 'only-here')
+    assert.equal(b.config.data.configSync.token, 'local-token')
+    b.config.data.profiles = data('C').profiles
+    await b.run()
+    await a.run()
+    await a.run()
+    assert.equal(api.writes, 2)
+    assert.deepEqual(a.local(), data('C'))
+    a.config.data.profiles = data('offline').profiles
+    const restarted = new Sync(a.config, a.device, () => api)
+    await restarted.run()
+    await b.run()
+    assert.deepEqual(b.local(), data('offline'))
+})
+test('双方有修改时暂停，旧确认失效，保留本机可显式解决', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a)
+    await start(b)
+    a.config.data.profiles = data('A1').profiles
+    b.config.data.profiles = data('B1').profiles
+    await a.run(); await b.run()
+    assert.ok(b.conflicts.length)
+    const old = { ...b.observed, type: 'push' }
+    b.config.data.profiles = data('B2').profiles
+    await assert.rejects(b.run(old), /已变化/)
+    await b.run({ ...b.observed, type: 'push' })
+    await a.run()
+    assert.deepEqual(a.local(), data('B2'))
+})
+test('版本上限、恢复并传播、设为零、暂停同步', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a); await start(b)
+    for (const v of ['B', 'C', 'D']) { a.config.data.profiles = data(v).profiles; await a.run() }
+    assert.equal(a.history.length, 3)
+    await a.run({ ...a.observed, type: 'restore', version: a.history[2].id })
+    assert.deepEqual(a.local(), data('B'))
+    await b.run()
+    assert.deepEqual(b.local(), data('B'))
+    await a.run({ ...a.observed, type: 'keep', count: 0 })
+    await b.run()
+    assert.equal(b.keep, 0); assert.equal(b.history.length, 1)
+    b.device.state.enabled = false
+    b.config.data.profiles = data('paused').profiles
+    const before = api.head
+    await b.run(); assert.equal(api.head, before)
+})
+test('传输失败不推进基线，重试保留待上传修改', async () => {
+    const api = cloud(), a = client(api)
+    await start(a)
+    const base = a.device.state.base, write = api.write
+    a.config.data.profiles = data('offline').profiles
+    api.write = () => { throw new Error('offline') }
+    await assert.rejects(a.run(), /offline/)
+    assert.deepEqual(a.device.state.base, base)
+    api.write = write
+    await a.run()
+    assert.equal(api.writes, 2)
+})
+test('存档加密与认证、拒绝错误口令和跨版本降级', async () => {
+    const archive = { format: 1, keep: 0, entries: [snapshot(data('secret profile'))] }
+    const cipher = await seal(archive, password)
+    assert.ok(!cipher.includes('secret profile'))
+    assert.deepEqual(await unseal(cipher, password), archive)
+    await assert.rejects(unseal(cipher, 'incorrect'))
+    const parts = cipher.split('\n'), bytes = Buffer.from(parts[1], 'base64')
+    bytes[bytes.length - 1] ^= 1
+    await assert.rejects(unseal(parts[0] + '\n' + bytes.toString('base64'), password))
+    assert.throws(() => applyToLocal({ version: 6 }, 'version: 4'))
+    assert.deepEqual(portable('version: 4\nconfigSync: {}\nvault: x\nencrypted: true'), { version: 4 })
+    assert.equal(hash({ a: 1, b: 2 }), hash({ b: 2, a: 1 }))
+})
+test('手动 Gist、必填密码、绑定零写入，关闭自动同步仍可手动初始化', async () => {
+    const api = cloud(), a = client(api)
+    await assert.rejects(a.connect({ ...inputs, id:'' }))
+    await assert.rejects(a.connect({ ...inputs, password:'' }))
+    await a.connect(inputs)
+    assert.equal(a.device.state.enabled, false)
+    await a.run(); await a.run({ type:'inspect' })
+    assert.equal(api.writes, 0)
+    await assert.rejects(a.run({ type:'pull' }), /尚未初始化/)
+    await a.run({ type:'sync' })
+    assert.equal(api.writes, 1)
+    assert.equal(a.device.state.synced.version, 1)
+    assert.ok(!api.content.includes('profiles'))
+    const b = client(api)
+    await assert.rejects(b.connect({ ...inputs, password:'wrong-but-long-password' }), /无法解密/)
+    assert.equal(b.device.read(), undefined)
+})
+test('历史保留为零且重启后仍可三方合并，逐项处理后两端一致', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a); await start(b)
+    await a.run({ type:'keep', count:0 })
+    a.config.data.profiles[0].port = 2222
+    b.config.data.profiles[0].host = 'host.example'
+    await a.run()
+    const restart = new Sync(b.config, b.device, () => api)
+    await restart.run(); await a.run()
+    assert.deepEqual(a.local(), b.local())
+    assert.deepEqual(a.local().profiles[0], { id:'demo', name:'A', port:2222, host:'host.example' })
+    a.config.data.profiles[0].port = 80
+    b.config.data.profiles[0].port = 443
+    b.config.data.extra = true
+    await a.run()
+    const before = api.head
+    await restart.run()
+    const conflict = restart.conflicts[0]
+    assert.deepEqual([conflict.original, conflict.left, conflict.right], [2222,443,80])
+    assert.equal(api.head, before)
+    await restart.run({ ...restart.observed, type:'resolve', choices:{ [conflict.key]:{side:'custom',text:'8080'} } })
+    await a.run()
+    assert.deepEqual(a.local(), b.local()); assert.equal(a.local().profiles[0].port,8080)
+    assert.equal(a.local().extra,true); assert.equal(restart.history.length,1)
+})
+test('持久的强制上传和下载策略使用所选端，手动模式独立于开关', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a); await start(b)
+    a.device.state.strategy = 'pull'
+    a.config.data.profiles = data('discard').profiles
+    await a.run()
+    assert.deepEqual(a.local(),data('A'))
+    a.device.state.strategy = 'push'
+    b.config.data.profiles = data('B').profiles
+    await b.run()
+    await a.run()
+    await b.run()
+    assert.deepEqual(b.local(),data('A'))
+    assert.equal(a.device.state.events[0].operation,'上传')
+})

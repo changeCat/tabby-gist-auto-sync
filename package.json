@@ -1,0 +1,32 @@
+{
+  "name": "tabby-gist-auto-sync",
+  "version": "0.2.0",
+  "author": "Tabby Gist Auto Sync contributors",
+  "description": "Encrypted automatic GitHub Gist configuration sync for Tabby Desktop",
+  "keywords": [
+    "tabby-plugin",
+    "tabby",
+    "gist"
+  ],
+  "main": "dist/index.js",
+  "module": "dist/index.js",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "node --test tests/git.test.js tests/sync.test.js tests/merge.test.js tests/release-version.test.cjs",
+    "prepack": "npm run build",
+    "pack:release": "node scripts/pack-release.cjs"
+  },
+  "dependencies": {
+    "js-yaml": "4.1.1"
+  },
+  "bundleDependencies": [
+    "js-yaml"
+  ],
+  "devDependencies": {
+    "fflate": "0.8.2",
+    "typescript": "4.9.5"
+  }
+}

@@ -1,0 +1,86 @@
+'use strict'
+const { Component, Inject } = require('@angular/core')
+const { hash } = require('./model')
+const { template, styles } = require('./layout')
+
+function settingsComponent(Service) {
+    class Settings {
+        constructor(service) {
+            this.s = service
+            this.m = service.sync
+            this.token = this.password = this.id = ''
+        }
+        get state() { return this.s.device.read() }
+        ngOnInit() { if (this.state && !this.s.busy) this.inspect() }
+        inspect() { return this.s.perform(() => this.m.run({ type: 'inspect' })) }
+        connect() {
+            return this.s.perform(async () => {
+                await this.m.connect({ id: this.id, password: this.password, token: this.token })
+                this.password = this.token = ''
+            })
+        }
+        async confirm(message) {
+            const result = await this.s.platform.showMessageBox({ type: 'question', message,
+                buttons: ['继续', '取消'], defaultId: 1, cancelId: 1 })
+            return result.response === 0
+        }
+        async disconnect() {
+            const id = this.state.id
+            if (!await this.confirm('断开本机连接，清除本机保存的凭据和同步记录？')) return
+            return this.s.perform(() => {
+                if (this.state?.id !== id) throw new Error('连接已改变。')
+                localStorage.removeItem(this.s.key)
+                this.editor = null
+                this.m.reset()
+            })
+        }
+        async preference(key, value) {
+            const before = this.state
+            if (key === 'strategy' && !['push', 'pull', 'merge'].includes(value)) return
+            const strategy = key === 'strategy' ? value : before.strategy
+            const enabled = key === 'enabled' ? value : before.enabled
+            if (enabled && strategy !== 'merge' && !await this.confirm(strategy === 'push' ?
+                '启用后将自动以本机配置覆盖云端差异，继续？' : '启用后将自动以云端配置覆盖本机差异，继续？')) return
+            return this.s.perform(async () => {
+                const state = this.state
+                if (state?.id !== before.id) throw new Error('连接已改变。')
+                this.s.device.save({ ...state, [key]: value })
+                if (enabled) await this.m.run()
+            })
+        }
+        async act(type, version) {
+            const observed = type === 'sync' && this.state.strategy === 'merge' ? {} : { ...this.m.observed, local: hash(this.m.local()) }
+            const action = { ...observed, type, version, count: this.newCount ?? this.m.keep }
+            const effective = type === 'sync' ? this.state.strategy : type
+            const prompts = { push: '以本机配置覆盖云端？', pull: '以云端配置覆盖本机？', restore: '恢复这个版本并同步到本机？' }
+            if (prompts[effective] && !await this.confirm(prompts[effective])) return
+            if (type === 'keep' && action.count < this.m.keep && !await this.confirm('减少保留数量将裁剪可恢复版本，继续？')) return
+            return this.s.perform(async () => {
+                await this.m.run(action)
+                this.newCount = undefined
+                this.editor = null
+            })
+        }
+        review() {
+            this.editor = { observed: { ...this.m.observed }, rows: this.m.conflicts.map(c => ({
+                key: c.key, path: c.path.map(v => typeof v === 'string' ? v : '[' + v.id + ']').join(' › '),
+                original: this.display(c.original), local: this.display(c.left), cloud: this.display(c.right),
+                side: '', text: JSON.stringify(c.left ?? c.right, null, 2)
+            })) }
+        }
+        display(v) { return v === undefined ? '（不存在）' : JSON.stringify(v, null, 2) }
+        async resolve() {
+            const { observed, rows } = this.editor
+            const choices = Object.fromEntries(rows.map(r => [r.key, { side: r.side, text: r.text }]))
+            return this.s.perform(async () => {
+                if (rows.some(r => !r.side)) throw new Error('请处理每一项冲突。')
+                await this.m.run({ ...observed, type: 'resolve', choices })
+                this.editor = null
+            })
+        }
+    }
+    Inject(Service)(Settings, undefined, 0)
+    Component({ selector: 'gist-auto-sync-settings', template, styles: [styles] })(Settings)
+    return Settings
+}
+module.exports = { settingsComponent }
