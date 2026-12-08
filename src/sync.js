@@ -41,7 +41,7 @@ class Sync {
         const deviceId = randomUUID()
         const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || 'Tabby'
         const source = { id: deviceId, name: deviceName(name.trim() || platform + '-' + deviceId.slice(0, 6)) }
-        const state = { id, secrets, source, proxy, enabled: false, strategy: 'merge', keep: defaultHistoryCount, events: [] }
+        const state = { id, secrets, source, proxy, enabled: false, keep: defaultHistoryCount, events: [] }
         this.device.save(state)
         this.show({ ...remote, id, secrets, archive }, hash(this.local()), state)
         this.message = '已绑定 · 自动同步已关闭'
@@ -99,7 +99,7 @@ class Sync {
             return
         }
         let policy = 'merge'
-        if (type === 'sync') policy = action.strategy ?? state.strategy
+        if (type === 'sync') policy = action.strategy ?? 'merge'
         if (type === 'resolve') policy = 'resolve'
         if (!['merge', 'push', 'pull', 'resolve'].includes(policy)) throw new Error('请选择同步策略。')
         let merged

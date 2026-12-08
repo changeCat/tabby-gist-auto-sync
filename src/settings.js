@@ -12,6 +12,7 @@ function settingsComponent(Service) {
             this.token = this.password = this.id = ''
             this.confirmPassword = ''
             this.showPasswords = false
+            this.strategy = 'merge'
             this.name = this.state?.source?.name || ''
             this.proxy = this.state?.proxy || ''
         }
@@ -54,32 +55,26 @@ function settingsComponent(Service) {
                 if (this.state?.id !== id) throw new Error('连接已改变。')
                 localStorage.removeItem(this.s.key)
                 this.editor = null
+                this.strategy = 'merge'
                 this.m.reset()
             })
         }
-        async preference(key, value) {
+        async setAutoSync(enabled) {
             const before = this.state
-            if (key === 'strategy' && !['push', 'pull', 'merge'].includes(value)) return
             return this.s.perform(async () => {
                 const state = this.state
                 if (state?.id !== before.id) throw new Error('连接已改变。')
-                this.s.device.save({ ...state, [key]: value })
-                if (key === 'enabled' && value) await this.m.run()
+                this.s.device.save({ ...state, enabled })
+                if (enabled) await this.m.run()
             })
         }
-        async changeStrategy(select) {
-            try {
-                await this.preference('strategy', select.value)
-            } finally {
-                if (this.state) select.value = this.state.strategy
-            }
-        }
         async act(type, version) {
-            const strategy = this.state.strategy
+            const strategy = this.strategy
             const observed = type === 'sync' && strategy === 'merge' ? {} : { ...this.m.observed, local: hash(this.m.local()) }
             const action = { ...observed, type, strategy, version, count: this.newCount ?? this.m.keep }
             const effective = type === 'sync' ? strategy : type
             const prompts = { push: '以本机配置覆盖云端？', pull: '以云端配置覆盖本机？', restore: '恢复这个版本并同步到本机？' }
+            if (type === 'sync') this.strategy = 'merge'
             if (prompts[effective] && !await this.confirm(prompts[effective])) return
             if (type === 'keep' && action.count < this.m.keep && !await this.confirm('减少保留数量将裁剪可恢复版本，继续？')) return
             return this.s.perform(async () => {

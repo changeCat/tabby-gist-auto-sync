@@ -17,13 +17,13 @@ const template = `<h3>Gist 同步</h3>
 <ng-template #connected>
   <section class="panel rowline">
     <div><h4>自动同步</h4><p>后台正常合并两端修改，冲突时暂停。</p></div>
-    <button class="switch" role="switch" aria-label="自动同步" [attr.aria-checked]="state.enabled" [disabled]="s.busy" (click)="preference('enabled', !state.enabled)"><span></span></button>
+    <button class="switch" role="switch" aria-label="自动同步" [attr.aria-checked]="state.enabled" [disabled]="s.busy" (click)="setAutoSync(!state.enabled)"><span></span></button>
   </section>
   <section class="panel">
     <label for="gist-strategy">同步策略（点击「立即同步」时执行）</label>
-    <p>{{state.strategy === 'push' ? '以本机为准，覆盖云端差异。' : state.strategy === 'pull' ? '以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
+    <p>{{strategy === 'push' ? '仅本次以本机为准，覆盖云端差异。' : strategy === 'pull' ? '仅本次以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
     <div class="setting-controls">
-      <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="changeStrategy(strategy)">
+      <select id="gist-strategy" class="form-control" [(ngModel)]="strategy" [disabled]="s.busy">
         <option value="merge">正常合并（推荐）</option><option value="push">强制上传</option><option value="pull">强制下载</option>
       </select>
       <button class="btn btn-primary" [disabled]="s.busy || !m.observed" (click)="act('sync')">立即同步</button>
