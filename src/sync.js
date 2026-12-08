@@ -6,6 +6,8 @@ const { proxyAddress } = require('./network')
 const { merge } = require('./merge')
 const { randomUUID } = require('crypto')
 
+const defaultHistoryCount = 30
+
 function deviceName(value) {
     const name = value.trim()
     if (!name || name.length > 64) throw new Error('设备显示名须为 1–64 个字符。')
@@ -24,7 +26,7 @@ class Sync {
         this.cache = this.observed = this.remoteVersion = null
         this.conflicts = []
         this.history = []
-        this.keep = 10
+        this.keep = defaultHistoryCount
     }
     local() { return portable(this.config.readRaw()) }
     async connect({ token, password, id, name = '', proxy = '' }) {
@@ -39,7 +41,7 @@ class Sync {
         const deviceId = randomUUID()
         const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || 'Tabby'
         const source = { id: deviceId, name: deviceName(name.trim() || platform + '-' + deviceId.slice(0, 6)) }
-        const state = { id, secrets, source, proxy, enabled: false, strategy: 'merge', keep: 10, events: [] }
+        const state = { id, secrets, source, proxy, enabled: false, strategy: 'merge', keep: defaultHistoryCount, events: [] }
         this.device.save(state)
         this.show({ ...remote, id, secrets, archive }, hash(this.local()), state)
         this.message = '已绑定 · 自动同步已关闭'

@@ -2,7 +2,6 @@
 
 const { maxFile } = require('./model')
 const { createHash } = require('crypto')
-const { curlGit } = require('./curl')
 const proxySessions = new Map()
 
 function proxyAddress(input = '') {
@@ -30,8 +29,7 @@ async function networkSession(address, electron) {
 
 async function request(url, method, headers, body, address, electron = require('@electron/remote')) {
     const dest = new URL(url)
-    const stage = method === 'POST' ? '提交 Gist' : dest.hostname === 'api.github.com' ? '读取 Gist' :
-        dest.hostname === 'gist.githubusercontent.com' ? '下载存档' : '读取 Git 分支'
+    const stage = method === 'PATCH' ? '上传 Gist' : dest.hostname === 'api.github.com' ? '读取 Gist' : '下载存档'
     const label = stage + '（' + dest.hostname + '）'
     const session = await networkSession(proxyAddress(address), electron)
     const req = electron.net.request({ url: dest.href, method, session, redirect: 'error', credentials: 'omit',
@@ -70,32 +68,4 @@ async function request(url, method, headers, body, address, electron = require('
     } finally { clearTimeout(timer) }
 }
 
-async function windowsDirect(url) {
-    if (process.platform !== 'win32') return false
-    const session = require('@electron/remote').getCurrentWebContents().session
-    return await session.resolveProxy(url) === 'DIRECT'
-}
-
-function createTransport(proxy, primary = request, native = curlGit, direct = windowsDirect) {
-    let nativePost
-    return async (url, method, headers, body) => {
-        if (method === 'POST' && url === nativePost) {
-            nativePost = undefined
-            // Respect a system proxy change between discovery and upload.
-            if (await direct(url)) return native(url, method, headers, body)
-        }
-        try {
-            return await primary(url, method, headers, body, proxy)
-        } catch (error) {
-            const dest = new URL(url)
-            const reset = ['net::ERR_CONNECTION_RESET', 'ERR_CONNECTION_RESET', 'ECONNRESET'].includes(error.code)
-            if (!reset || proxy || method !== 'GET' || dest.origin !== 'https://gist.github.com' ||
-                !/^\/[a-f\d]{20,64}\.git\/info\/refs$/i.test(dest.pathname) ||
-                dest.search !== '?service=git-receive-pack' || !await direct(dest.href)) throw error
-            const result = await native(dest.href, method, headers, body)
-            nativePost = new URL('../git-receive-pack', dest).href
-            return result
-        }
-    }
-}
-module.exports = { request, proxyAddress, createTransport }
+module.exports = { request, proxyAddress }

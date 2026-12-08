@@ -38,6 +38,18 @@ async function start(device) {
     if (!device.remoteVersion) await device.run({ type: 'keep', count: 2 })
     await device.run()
 }
+test('新存档默认保留 30 个旧版本，绑定已有存档沿用云端数量', async () => {
+    const api = cloud(), a = client(api)
+    await a.connect(inputs)
+    assert.equal(a.keep, 30)
+    await a.run({ type: 'sync' })
+    assert.equal((await unseal(api.content, password)).keep, 30)
+    await a.run({ type: 'keep', count: 7 })
+    const b = client(api)
+    await b.connect(inputs)
+    assert.equal(b.keep, 7)
+})
+
 test('首次绑定、双向同步、无改动检查和离线重启', async () => {
     const api = cloud(), a = client(api), b = client(api, 'B')
     await start(a)
