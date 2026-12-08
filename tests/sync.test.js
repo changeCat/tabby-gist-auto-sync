@@ -159,6 +159,23 @@ test('JSON 记录实际写入设备，重命名不改旧快照或立即上传', 
     assert.equal(trimmed.deviceId, first.deviceId)
     assert.equal(a.remoteVersion.deviceName, '笔记本')
 })
+test('只修改本机同步设置后，三种手动策略均不写入云端或增加版本', async () => {
+    const api = cloud(), a = client(api)
+    await a.connect({ ...inputs, name: '工作电脑', proxy: 'http://localhost:1080' })
+    await a.run({ type: 'sync' })
+    const original = api.content
+    const archive = await unseal(original, password)
+    assert.deepEqual(archive.entries[0].data, data('A'))
+    a.rename('新名称')
+    for (const strategy of ['merge', 'push', 'pull']) {
+        a.device.save({ ...a.device.read(), strategy, enabled: true, proxy: '' })
+        await a.run({ ...a.observed, type: 'sync', strategy })
+        assert.equal(a.message, '两端已同步')
+        assert.equal(a.device.read().synced.version, 1)
+        assert.equal(api.writes, 1)
+        assert.equal(api.content, original)
+    }
+})
 test('手动 Gist、必填密码、绑定零写入，关闭自动同步仍可手动初始化', async () => {
     const api = cloud(), a = client(api)
     await assert.rejects(a.connect({ ...inputs, id:'' }))

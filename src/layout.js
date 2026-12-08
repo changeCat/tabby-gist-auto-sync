@@ -22,11 +22,13 @@ const template = `<h3>Gist 同步</h3>
   <section class="panel">
     <label for="gist-strategy">同步策略（点击「立即同步」时执行）</label>
     <p>{{state.strategy === 'push' ? '以本机为准，覆盖云端差异。' : state.strategy === 'pull' ? '以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
-    <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="changeStrategy(strategy)">
-      <option value="merge">正常合并（推荐）</option><option value="push">强制上传</option><option value="pull">强制下载</option>
-    </select>
-    <div class="actions"><button class="btn btn-primary" [disabled]="s.busy || !m.observed" (click)="act('sync')">立即同步</button>
-    <button class="btn btn-secondary" [disabled]="s.busy" (click)="inspect()">检查差异</button></div>
+    <div class="setting-controls">
+      <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="changeStrategy(strategy)">
+        <option value="merge">正常合并（推荐）</option><option value="push">强制上传</option><option value="pull">强制下载</option>
+      </select>
+      <button class="btn btn-primary" [disabled]="s.busy || !m.observed" (click)="act('sync')">立即同步</button>
+      <button class="btn btn-secondary" [disabled]="s.busy" (click)="inspect()">检查差异</button>
+    </div>
   </section>
   <div class="versions">
     <section class="panel"><small>本地版本</small><strong>{{ state.synced ? 'v' + state.synced.version : '尚未同步' }}</strong>
@@ -56,11 +58,19 @@ const template = `<h3>Gist 同步</h3>
     <span>v{{v.version}} · {{v.operation}} <small>{{v.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{v.deviceName}}</small></span>
     <button class="btn btn-link" [disabled]="s.busy" (click)="act('restore', v.id)">恢复</button></div></div>
   </section>
-  <section class="panel"><label>本机显示名<input class="form-control" [(ngModel)]="name" maxlength="64"></label>
+  <section class="panel"><label for="gist-device-name">本机显示名</label>
+    <div class="setting-controls">
+      <input id="gist-device-name" class="form-control" [(ngModel)]="name" maxlength="64">
+      <button class="btn btn-secondary" [disabled]="s.busy || !name.trim() || name.trim() === state.source?.name" (click)="rename()">保存名称</button>
+    </div>
     <p>下次写入 Gist 时使用此名称。持有链接的人可见。</p>
-    <button class="btn btn-secondary" [disabled]="s.busy || !name.trim() || name.trim() === state.source?.name" (click)="rename()">保存名称</button></section>
-  <section class="panel"><label>同步代理（仅本机）<input class="form-control" [(ngModel)]="proxy" placeholder="留空跟随系统，例如 http://127.0.0.1:10808"></label>
-    <button class="btn btn-secondary" [disabled]="s.busy" (click)="saveProxy()">保存并检查</button></section>
+  </section>
+  <section class="panel"><label for="gist-proxy">同步代理（仅本机）</label>
+    <div class="setting-controls">
+      <input id="gist-proxy" class="form-control" [(ngModel)]="proxy" placeholder="留空跟随系统，例如 http://127.0.0.1:10808">
+      <button class="btn btn-secondary" [disabled]="s.busy" (click)="saveProxy()">保存并检查</button>
+    </div>
+  </section>
   <section class="panel rowline"><div><small>已绑定 Gist</small><code class="block">{{state.id}}</code></div><button class="btn btn-secondary" [disabled]="s.busy" (click)="disconnect()">断开连接</button></section>
 </ng-template>
 <p aria-live="polite">{{s.busy ? '处理中…' : m.message}}</p><p *ngIf="s.error" class="text-danger">{{s.error}}</p>`
@@ -70,12 +80,17 @@ h3 { margin:0 0 16px; } h4,label { font-size:14px; font-weight:600; margin:0; } 
 p,small { font-size:12px; opacity:.8; } p { margin:4px 0 0; } label,.block,strong { display:block; } .form-control { margin:7px 0; }
 .panel + p { margin:10px 0; } .rowline,.actions,.event { display:flex; align-items:center; gap:10px; }
 .rowline { justify-content:space-between; } .actions { margin-top:10px; flex-wrap:wrap; }
+.setting-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:7px; }
+.setting-controls .form-control { width:20rem; max-width:100%; min-width:0; box-sizing:border-box; margin:0; }
+#gist-strategy { width:13rem; } #gist-device-name { width:16rem; }
 .switch { flex:none; width:37px; height:21px; border:0; border-radius:12px; padding:3px; background:#718098; }
 .switch span { display:block; border-radius:50%; width:15px; height:15px; background:#151a22; transition:transform .15s; }
 .switch[aria-checked=true] { background:#32b8f5; } .switch[aria-checked=true] span { transform:translateX(16px); }
 .versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } strong { font-size:18px; margin:6px 0 2px; }
 .scroll { max-height:205px; overflow:auto; } .event,.history,article { border-top:1px solid rgba(132,150,175,.18); margin-top:8px; padding-top:8px; }
-.event i { border-radius:50%; background:#26bf75; width:8px; height:8px; flex:none; } .count { width:100px; }
+.event i { border-radius:50%; background:#26bf75; width:8px; height:8px; flex:none; }
+.count { width:6ch; min-width:4rem; margin:0; text-align:center; appearance:textfield; }
+.count::-webkit-inner-spin-button, .count::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
 pre { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; } code { overflow-wrap:anywhere; }
 @media(max-width:520px){ .versions { grid-template-columns:1fr; } .rowline { flex-wrap:wrap; } }`
 module.exports = { template, styles }
