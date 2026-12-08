@@ -1,5 +1,4 @@
 'use strict'
-const https = require('https')
 const { createHash } = require('crypto')
 const { deflateSync } = require('zlib')
 const { maxFile } = require('./model')
@@ -7,31 +6,7 @@ const filename = 'tabby-vault.json'
 const sha = bytes => createHash('sha1').update(bytes).digest()
 const stale = () => new Error('云端版本已变化，本次写入已取消。请重新检查同步。')
 
-function request(url, method, headers, body) {
-    return new Promise((resolve, reject) => {
-        const req = https.request(url, { method, headers: { 'User-Agent': 'Tabby-Gist-Auto-Sync', ...headers } }, res => {
-            const chunks = []
-            let size = 0
-            res.on('error', reject)
-            res.on('data', chunk => {
-                size += chunk.length
-                if (size > maxFile + 1024 * 1024) req.destroy(new Error('GitHub 返回的数据过大。'))
-                else chunks.push(chunk)
-            })
-            res.on('end', () => {
-                if (res.statusCode >= 200 && res.statusCode < 300 || res.statusCode === 304) {
-                    resolve({ bytes: Buffer.concat(chunks), headers: res.headers, status: res.statusCode })
-                } else {
-                    reject(new Error('GitHub HTTP ' + res.statusCode + '，请检查令牌权限、Gist ID 或请求限额。'))
-                }
-            })
-        })
-        const timeout = setTimeout(() => req.destroy(new Error('连接 GitHub 超时。')), 30000)
-        req.on('close', () => clearTimeout(timeout))
-        req.on('error', reject)
-        req.end(body)
-    })
-}
+const { request } = require('./network')
 function packet(bytes) {
     return Buffer.concat([Buffer.from((bytes.length + 4).toString(16).padStart(4, '0')), bytes])
 }
@@ -70,9 +45,9 @@ function updateBody(old, ref, content) {
     return { head, bytes: Buffer.concat([command, Buffer.from('0000'), pack, sha(pack)]) }
 }
 class Github {
-    constructor(token, transport = request) {
+    constructor(token, transport = request, proxy = '') {
         this.token = token
-        this.request = transport
+        this.request = (url, method, headers, body) => transport(url, method, headers, body, proxy)
     }
     api(path, method = 'GET', body, headers = {}) {
         return this.request('https://api.github.com/gists' + path, method, {

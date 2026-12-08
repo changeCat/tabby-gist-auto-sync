@@ -4,6 +4,7 @@ const template = `<h3>Gist 同步</h3>
   <h4>绑定已有 Gist</h4>
   <p>手动创建 Secret Gist，文件名填 <code>tabby-vault.json</code>，内容填 <code>&#123;&#125;</code>。其他设备绑定相同的 ID。</p>
   <label>Gist ID<input class="form-control" [(ngModel)]="id" autocomplete="off"></label>
+  <label>同步代理（本机可选）<input class="form-control" [(ngModel)]="proxy" placeholder="留空跟随系统，例如 http://127.0.0.1:10808"></label>
   <label>GitHub 令牌<input class="form-control" type="password" [(ngModel)]="token" autocomplete="off" placeholder="Gists 读写权限"></label>
   <label>加密密码<input class="form-control" [type]="showPasswords ? 'text' : 'password'" [(ngModel)]="password" autocomplete="off" spellcheck="false" placeholder="至少 12 位，各设备使用相同密码"></label>
   <label>确认加密密码<input class="form-control" [type]="showPasswords ? 'text' : 'password'" [(ngModel)]="confirmPassword" autocomplete="off" spellcheck="false" placeholder="再次输入加密密码"></label>
@@ -15,13 +16,13 @@ const template = `<h3>Gist 同步</h3>
 </section>
 <ng-template #connected>
   <section class="panel rowline">
-    <div><h4>自动同步</h4><p>配置变更时自动同步，启动和返回窗口时检查云端。</p></div>
+    <div><h4>自动同步</h4><p>后台正常合并两端修改，冲突时暂停。</p></div>
     <button class="switch" role="switch" aria-label="自动同步" [attr.aria-checked]="state.enabled" [disabled]="s.busy" (click)="preference('enabled', !state.enabled)"><span></span></button>
   </section>
   <section class="panel">
-    <label for="gist-strategy">同步策略</label>
+    <label for="gist-strategy">同步策略（点击「立即同步」时执行）</label>
     <p>{{state.strategy === 'push' ? '以本机为准，覆盖云端差异。' : state.strategy === 'pull' ? '以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
-    <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="preference('strategy', strategy.value); strategy.value = state.strategy">
+    <select id="gist-strategy" #strategy class="form-control" [value]="state.strategy" [disabled]="s.busy" (change)="changeStrategy(strategy)">
       <option value="merge">正常合并（推荐）</option><option value="push">强制上传</option><option value="pull">强制下载</option>
     </select>
     <div class="actions"><button class="btn btn-primary" [disabled]="s.busy || !m.observed" (click)="act('sync')">立即同步</button>
@@ -34,9 +35,8 @@ const template = `<h3>Gist 同步</h3>
       <small>{{ m.remoteVersion?.time | date:'yyyy/MM/dd HH:mm:ss' }} {{ m.remoteVersion?.deviceName }}</small></section>
   </div>
   <section class="panel" *ngIf="m.conflicts.length || editor">
-    <h4>冲突检查</h4><p>可保留整份本机或云端配置，也可逐项处理后合并。</p>
-    <div class="actions"><button class="btn btn-secondary" [disabled]="s.busy" (click)="act('push')">强制上传</button>
-    <button class="btn btn-secondary" [disabled]="s.busy" (click)="act('pull')">强制下载</button>
+    <h4>冲突检查</h4><p>可逐项处理，或在上方选择强制上传或下载，再点击「立即同步」。</p>
+    <div class="actions">
     <button class="btn btn-primary" [disabled]="s.busy || !m.conflicts.length" (click)="review()">逐项检查（{{m.conflicts.length}}）</button></div>
     <div *ngIf="editor"><article *ngFor="let r of editor.rows">
       <h5>{{ r.path }}</h5><details><summary>共同版本</summary><pre>{{r.original}}</pre></details>
@@ -59,6 +59,8 @@ const template = `<h3>Gist 同步</h3>
   <section class="panel"><label>本机显示名<input class="form-control" [(ngModel)]="name" maxlength="64"></label>
     <p>下次写入 Gist 时使用此名称。持有链接的人可见。</p>
     <button class="btn btn-secondary" [disabled]="s.busy || !name.trim() || name.trim() === state.source?.name" (click)="rename()">保存名称</button></section>
+  <section class="panel"><label>同步代理（仅本机）<input class="form-control" [(ngModel)]="proxy" placeholder="留空跟随系统，例如 http://127.0.0.1:10808"></label>
+    <button class="btn btn-secondary" [disabled]="s.busy" (click)="saveProxy()">保存并检查</button></section>
   <section class="panel rowline"><div><small>已绑定 Gist</small><code class="block">{{state.id}}</code></div><button class="btn btn-secondary" [disabled]="s.busy" (click)="disconnect()">断开连接</button></section>
 </ng-template>
 <p aria-live="polite">{{s.busy ? '处理中…' : m.message}}</p><p *ngIf="s.error" class="text-danger">{{s.error}}</p>`

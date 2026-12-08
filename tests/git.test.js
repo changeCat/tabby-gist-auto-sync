@@ -6,6 +6,44 @@ const os = require('os')
 const path = require('path')
 const { spawnSync } = require('child_process')
 const { Github, filename } = require('../src/github')
+const network = require('../src/network')
+const { EventEmitter } = require('events')
+const { Readable } = require('stream')
+
+function electronFixture(send) {
+    return { getCurrentWebContents: () => ({ session: {} }), net: { request(options) {
+        const req = new EventEmitter()
+        req.end = body => send(req, options, body)
+        return req
+    } } }
+}
+
+test('同步代理校验，以及网络错误定位到域名并隐藏 Gist ID', async () => {
+    assert.equal(network.proxyAddress('  '), '')
+    assert.equal(network.proxyAddress(' socks5://localhost:1080 '), 'socks5://localhost:1080')
+    assert.throws(() => network.proxyAddress('http://user:pw@localhost:8080'))
+    const fail = electronFixture(req => req.emit('error', Error('net::ERR_CONNECTION_RESET')))
+    await assert.rejects(network.request('https://gist.github.com/secret-id.git/git-receive-pack',
+        'POST', {}, Buffer.from('body'), '', fail), error =>
+        /提交 Gist.*gist.github.com.*ERR_CONNECTION_RESET/.test(error.message) && !error.message.includes('secret-id'))
+})
+test('传输层保留二进制 Git 请求和响应，保留 304 状态', async () => {
+    const body = Buffer.from([0,255,127])
+    const session = electronFixture((req, options, sent) => {
+        assert.equal(options.redirect, 'error')
+        if (options.method === 'POST') assert.deepEqual(sent, body)
+        const stream = Readable.from(sent ? [sent] : [])
+        stream.statusCode = sent ? 200 : 304
+        stream.headers = { etag: ['"v1"'] }
+        req.emit('response', stream)
+    })
+    const url = 'https://gist.github.com/example'
+    const result = await network.request(url, 'POST', {}, body, '', session)
+    assert.deepEqual(result.bytes, body)
+    const cached = await network.request(url, 'GET', {}, undefined, '', session)
+    assert.equal(cached.status, 304)
+    assert.equal(cached.headers.etag, '"v1"')
+})
 
 test('真实 Git receive-pack 接受同步提交并拒绝两个设备同时写同一版本', async t => {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby-sync-git-'))

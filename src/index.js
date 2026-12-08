@@ -1,5 +1,5 @@
 'use strict'
-const { Injectable, Inject, NgModule } = require('@angular/core')
+const { Injectable, Inject, NgModule, NgZone } = require('@angular/core')
 const { CommonModule } = require('@angular/common')
 const { FormsModule } = require('@angular/forms')
 const { ConfigService, PlatformService, NotificationsService } = require('tabby-core')
@@ -16,7 +16,8 @@ function secureStorage() {
     return storage
 }
 class SyncService {
-    constructor(config, platform, notifications) {
+    constructor(config, platform, notifications, zone) {
+        this.zone = zone
         this.platform = platform
         this.notifications = notifications
         this.key = 'tabby-gist-auto-sync:v1:' + platform.getConfigPath()
@@ -30,7 +31,9 @@ class SyncService {
         config.ready$.subscribe(() => {
             config.changed$.subscribe(() => { this.configHash = hash(this.sync.local()); this.schedule(2000) })
             window.addEventListener('focus', () => this.schedule(250))
-            window.addEventListener('storage', e => { if (e.key === this.key) this.schedule(250) })
+            window.addEventListener('storage', e => {
+                if (e.key === this.key && JSON.parse(e.oldValue)?.enabled !== JSON.parse(e.newValue)?.enabled) this.schedule(250)
+            })
             setInterval(() => this.schedule(250), 60000)
             this.schedule(0)
         })
@@ -56,12 +59,16 @@ class SyncService {
             this.sync.message = '同步未完成'
             if (this.error !== e.message) this.notifications.error('Gist 自动同步', e.message)
             this.error = e.message
-        } finally { this.busy = false }
+        } finally {
+            // Web Locks and Electron callbacks can finish outside Angular's zone.
+            this.zone.run(() => { this.busy = false })
+        }
     }
 }
 Inject(ConfigService)(SyncService, undefined, 0)
 Inject(PlatformService)(SyncService, undefined, 1)
 Inject(NotificationsService)(SyncService, undefined, 2)
+Inject(NgZone)(SyncService, undefined, 3)
 Injectable()(SyncService)
 
 const { settingsComponent } = require('./settings')

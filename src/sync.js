@@ -2,6 +2,7 @@
 const { gzipSync, gunzipSync } = require('zlib')
 const { portable, applyToLocal, hash, limit, advance, seal, unseal, direction } = require('./model')
 const { Github } = require('./github')
+const { proxyAddress } = require('./network')
 const { merge } = require('./merge')
 const { randomUUID } = require('crypto')
 
@@ -12,7 +13,7 @@ function deviceName(value) {
 }
 
 class Sync {
-    constructor(config, device, apiFactory = token => new Github(token)) {
+    constructor(config, device, apiFactory = (token, proxy) => new Github(token, undefined, proxy)) {
         this.config = config
         this.device = device
         this.apiFactory = apiFactory
@@ -26,18 +27,19 @@ class Sync {
         this.keep = 10
     }
     local() { return portable(this.config.readRaw()) }
-    async connect({ token, password, id, name = '' }) {
+    async connect({ token, password, id, name = '', proxy = '' }) {
         if (this.device.read()) throw new Error('请先断开已有连接。')
         id = id.trim()
         if (!id || !token.trim() || password.length < 12) throw new Error('请填写已有 Gist ID、令牌和至少 12 位的加密密码。')
-        const api = this.apiFactory(token.trim())
+        proxy = proxyAddress(proxy)
+        const api = this.apiFactory(token.trim(), proxy)
         const remote = await api.read(id)
         const archive = remote.content === null ? null : await unseal(remote.content, password)
         const secrets = this.device.protect({ token: token.trim(), password })
         const deviceId = randomUUID()
         const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || 'Tabby'
         const source = { id: deviceId, name: deviceName(name.trim() || platform + '-' + deviceId.slice(0, 6)) }
-        const state = { id, secrets, source, enabled: false, strategy: 'merge', keep: 10, events: [] }
+        const state = { id, secrets, source, proxy, enabled: false, strategy: 'merge', keep: 10, events: [] }
         this.device.save(state)
         this.show({ ...remote, id, secrets, archive }, hash(this.local()), state)
         this.message = '已绑定 · 自动同步已关闭'
@@ -72,7 +74,7 @@ class Sync {
         if (!state) { this.reset(); return }
         if (action.type === 'auto' && !state.enabled) return
         const { token, password } = this.device.unlock(state.secrets)
-        const api = this.apiFactory(token)
+        const api = this.apiFactory(token, state.proxy)
         const view = await this.read(api, state, password)
         const local = this.local(), localHash = hash(local)
         this.show(view, localHash, state)
@@ -94,7 +96,9 @@ class Sync {
             this.message = '已保存历史数量'
             return
         }
-        const policy = ['push', 'pull', 'resolve'].includes(type) ? type : state.strategy
+        let policy = 'merge'
+        if (type === 'sync') policy = action.strategy ?? state.strategy
+        if (type === 'resolve') policy = 'resolve'
         if (!['merge', 'push', 'pull', 'resolve'].includes(policy)) throw new Error('请选择同步策略。')
         let merged
         if (mode === 'conflict' && (policy === 'merge' || policy === 'resolve' || type === 'inspect')) {
@@ -113,7 +117,7 @@ class Sync {
             target = entry.data; label = '恢复'
         } else if (mode === 'empty') {
             if (policy === 'pull') throw new Error('云端尚未初始化，没有可下载的配置。')
-            if (state.base && type !== 'push') throw new Error('云端存档已重置，请确认后强制上传。')
+            if (state.base && policy !== 'push') throw new Error('云端存档已重置，请确认后强制上传。')
         } else if (mode === 'equal') {
             target = current.data
         } else if (policy === 'pull' || (policy === 'merge' && mode === 'pull')) {

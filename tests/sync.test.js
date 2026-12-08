@@ -44,7 +44,7 @@ test('首次绑定、双向同步、无改动检查和离线重启', async () =>
     await start(b)
     assert.ok(b.conflicts.length)
     assert.deepEqual(b.local(), data('B'))
-    await b.run({ ...b.observed, type: 'pull' })
+    await b.run({ ...b.observed, type: 'sync', strategy: 'pull' })
     assert.deepEqual(b.local(), data('A'))
     assert.equal(b.config.data.vault, 'only-here')
     assert.equal(b.config.data.configSync.token, 'local-token')
@@ -68,10 +68,10 @@ test('双方有修改时暂停，旧确认失效，保留本机可显式解决',
     b.config.data.profiles = data('B1').profiles
     await a.run(); await b.run()
     assert.ok(b.conflicts.length)
-    const old = { ...b.observed, type: 'push' }
+    const old = { ...b.observed, type: 'sync', strategy: 'push' }
     b.config.data.profiles = data('B2').profiles
     await assert.rejects(b.run(old), /已变化/)
-    await b.run({ ...b.observed, type: 'push' })
+    await b.run({ ...b.observed, type: 'sync', strategy: 'push' })
     await a.run()
     assert.deepEqual(a.local(), data('B2'))
 })
@@ -155,7 +155,7 @@ test('手动 Gist、必填密码、绑定零写入，关闭自动同步仍可手
     assert.equal(a.device.state.enabled, false)
     await a.run(); await a.run({ type:'inspect' })
     assert.equal(api.writes, 0)
-    await assert.rejects(a.run({ type:'pull' }), /尚未初始化/)
+    await assert.rejects(a.run({ type:'sync', strategy:'pull' }), /尚未初始化/)
     await a.run({ type:'sync' })
     assert.equal(api.writes, 1)
     assert.equal(a.device.state.synced.version, 1)
@@ -189,18 +189,27 @@ test('历史保留为零且重启后仍可三方合并，逐项处理后两端�
     assert.deepEqual(a.local(), b.local()); assert.equal(a.local().profiles[0].port,8080)
     assert.equal(a.local().extra,true); assert.equal(restart.history.length,1)
 })
-test('持久的强制上传和下载策略使用所选端，手动模式独立于开关', async () => {
-    const api = cloud(), a = client(api), b = client(api)
-    await start(a); await start(b)
-    a.device.state.strategy = 'pull'
-    a.config.data.profiles = data('discard').profiles
-    await a.run()
-    assert.deepEqual(a.local(),data('A'))
-    a.device.state.strategy = 'push'
-    b.config.data.profiles = data('B').profiles
-    await b.run()
-    await a.run()
-    await b.run()
-    assert.deepEqual(b.local(),data('A'))
-    assert.equal(a.device.state.events[0].operation,'上传')
-})
+for (const strategy of ['push', 'pull']) {
+    for (const enabled of [false, true]) {
+        test('仅立即同步执行 ' + strategy + '，自动同步开关 ' + enabled, async () => {
+            const api = cloud(), a = client(api), b = client(api)
+            await start(a); await start(b)
+            a.device.state.enabled = enabled
+            a.device.state.strategy = strategy
+            a.config.data.profiles = data('local').profiles
+            b.config.data.profiles = data('cloud').profiles
+            await b.run()
+            const head = api.head
+            await a.run()
+            assert.equal(api.head, head)
+            assert.deepEqual(a.local(), data('local'))
+            if (enabled) assert.ok(a.conflicts.length)
+            await a.run({ type:'inspect' })
+            assert.equal(api.head, head)
+            await a.run({ ...a.observed, type:'sync', strategy })
+            await b.run()
+            assert.deepEqual(a.local(), data(strategy === 'push' ? 'local' : 'cloud'))
+            assert.deepEqual(a.local(), b.local())
+        })
+    }
+}

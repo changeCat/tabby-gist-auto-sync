@@ -1,6 +1,7 @@
 'use strict'
 const { Component, Inject } = require('@angular/core')
 const { hash } = require('./model')
+const { proxyAddress } = require('./network')
 const { template, styles } = require('./layout')
 
 function settingsComponent(Service) {
@@ -12,6 +13,7 @@ function settingsComponent(Service) {
             this.confirmPassword = ''
             this.showPasswords = false
             this.name = this.state?.source?.name || ''
+            this.proxy = this.state?.proxy || ''
         }
         get state() { return this.s.device.read() }
         ngOnInit() { if (this.state && !this.s.busy) this.inspect() }
@@ -19,10 +21,19 @@ function settingsComponent(Service) {
         connect() {
             return this.s.perform(async () => {
                 if (this.password !== this.confirmPassword) throw new Error('两次输入的加密密码不一致。')
-                await this.m.connect({ id: this.id, password: this.password, token: this.token, name: this.name })
+                await this.m.connect({ id: this.id, password: this.password, token: this.token, name: this.name, proxy: this.proxy })
                 this.name = this.state.source.name
+                this.proxy = this.state.proxy
                 this.password = this.confirmPassword = this.token = ''
                 this.showPasswords = false
+            })
+        }
+        saveProxy() {
+            return this.s.perform(async () => {
+                const proxy = proxyAddress(this.proxy)
+                this.s.device.save({ ...this.state, proxy })
+                this.proxy = proxy
+                await this.m.run({ type: 'inspect' })
             })
         }
         rename() {
@@ -49,21 +60,25 @@ function settingsComponent(Service) {
         async preference(key, value) {
             const before = this.state
             if (key === 'strategy' && !['push', 'pull', 'merge'].includes(value)) return
-            const strategy = key === 'strategy' ? value : before.strategy
-            const enabled = key === 'enabled' ? value : before.enabled
-            if (enabled && strategy !== 'merge' && !await this.confirm(strategy === 'push' ?
-                '启用后将自动以本机配置覆盖云端差异，继续？' : '启用后将自动以云端配置覆盖本机差异，继续？')) return
             return this.s.perform(async () => {
                 const state = this.state
                 if (state?.id !== before.id) throw new Error('连接已改变。')
                 this.s.device.save({ ...state, [key]: value })
-                if (enabled) await this.m.run()
+                if (key === 'enabled' && value) await this.m.run()
             })
         }
+        async changeStrategy(select) {
+            try {
+                await this.preference('strategy', select.value)
+            } finally {
+                if (this.state) select.value = this.state.strategy
+            }
+        }
         async act(type, version) {
-            const observed = type === 'sync' && this.state.strategy === 'merge' ? {} : { ...this.m.observed, local: hash(this.m.local()) }
-            const action = { ...observed, type, version, count: this.newCount ?? this.m.keep }
-            const effective = type === 'sync' ? this.state.strategy : type
+            const strategy = this.state.strategy
+            const observed = type === 'sync' && strategy === 'merge' ? {} : { ...this.m.observed, local: hash(this.m.local()) }
+            const action = { ...observed, type, strategy, version, count: this.newCount ?? this.m.keep }
+            const effective = type === 'sync' ? strategy : type
             const prompts = { push: '以本机配置覆盖云端？', pull: '以云端配置覆盖本机？', restore: '恢复这个版本并同步到本机？' }
             if (prompts[effective] && !await this.confirm(prompts[effective])) return
             if (type === 'keep' && action.count < this.m.keep && !await this.confirm('减少保留数量将裁剪可恢复版本，继续？')) return
