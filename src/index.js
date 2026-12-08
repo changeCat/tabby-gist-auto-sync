@@ -26,8 +26,6 @@ class SyncService {
             protect: value => Buffer.from(secureStorage().encryptString(JSON.stringify(value))).toString('base64'),
             unlock: value => JSON.parse(secureStorage().decryptString(Buffer.from(value, 'base64')))
         }
-        const previous = this.device.read()
-        if (previous && !previous.strategy) this.device.save({ ...previous, enabled: false, strategy: 'merge' })
         this.sync = new Sync(config, this.device)
         config.ready$.subscribe(() => {
             config.changed$.subscribe(() => { this.configHash = hash(this.sync.local()); this.schedule(2000) })

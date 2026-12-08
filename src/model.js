@@ -42,16 +42,16 @@ function snapshot(data, version = 1, operation = '上传') {
     return { id: crypto.randomUUID(), version, operation, platform: process.platform, time: new Date().toISOString(), data }
 }
 function advance(archive, data, operation = '上传') {
-    return { ...archive, entries: [snapshot(data, (archive.entries[0]?.version ?? archive.entries.length) + 1, operation), ...archive.entries.slice(0, archive.keep)] }
+    const version = archive.entries.length ? archive.entries[0].version + 1 : 1
+    return { ...archive, entries: [snapshot(data, version, operation), ...archive.entries.slice(0, archive.keep)] }
 }
 function validate(a) {
     if (a?.format !== 1 || !Array.isArray(a.entries) || !a.entries.length ||
         a.entries.length > limit(a.keep) + 1 || a.entries.some(e =>
-            !e || typeof e.id !== 'string' || !Number.isFinite(Date.parse(e.time)) || !configObject(e.data))) {
+            !e || typeof e.id !== 'string' || !Number.isSafeInteger(e.version) || e.version < 1 ||
+            typeof e.operation !== 'string' || !Number.isFinite(Date.parse(e.time)) || !configObject(e.data))) {
         throw new Error('无法识别同步存档。')
     }
-    // Give older snapshots stable display numbers before the next retention change.
-    for (const [i, entry] of a.entries.entries()) entry.version ??= a.entries.length - i
     return a
 }
 async function seal(archive, password) {

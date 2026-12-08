@@ -36,10 +36,9 @@ class Sync {
         this.cache = view
         this.observed = { head: view.head, local: localHash, id: state.id }
         const entries = view.archive?.entries || []
-        this.history = entries.map((e, i) => ({ id: e.id, time: e.time, operation: e.operation || '上传',
-            version: e.version ?? entries.length - i, platform: e.platform }))
+        this.history = entries.map(({ id, time, operation, version, platform }) => ({ id, time, operation, version, platform }))
         this.remoteVersion = this.history[0] || null
-        this.keep = view.archive?.keep ?? state.keep ?? 10
+        this.keep = view.archive?.keep ?? state.keep
     }
     async read(api, state, password) {
         const cached = this.cache?.id === state.id && this.cache.secrets === state.secrets ? this.cache : null
@@ -49,18 +48,10 @@ class Sync {
         const archive = remote.content === null ? null : await unseal(remote.content, password)
         return { id: state.id, secrets: state.secrets, etag: remote.etag, head: remote.head, archive }
     }
-    ancestor(state, archive) {
-        if (state.ancestor) {
-            const bytes = Buffer.from(this.device.unlock(state.ancestor), 'base64')
-            return JSON.parse(gunzipSync(bytes).toString())
-        }
-        // Old installations saved only hashes. Reuse the matching snapshot if still retained.
-        if (state.base) {
-            const entry = archive.entries.find(e => hash(e.data) === state.base.cloud)
-            if (!entry) throw new Error('旧版共同版本已不在历史中，请检查后选择强制上传或下载。')
-            return entry.data
-        }
-        return undefined
+    ancestor(state) {
+        if (!state.base) return undefined
+        const bytes = Buffer.from(this.device.unlock(state.ancestor), 'base64')
+        return JSON.parse(gunzipSync(bytes).toString())
     }
     async run(action = { type: 'auto' }) {
         const state = this.device.read()
@@ -89,12 +80,11 @@ class Sync {
             this.message = '已保存历史数量'
             return
         }
-        const policy = ['push', 'pull', 'resolve'].includes(type) ? type : state.strategy || 'merge'
+        const policy = ['push', 'pull', 'resolve'].includes(type) ? type : state.strategy
+        if (!['merge', 'push', 'pull', 'resolve'].includes(policy)) throw new Error('请选择同步策略。')
         let merged
         if (mode === 'conflict' && (policy === 'merge' || policy === 'resolve' || type === 'inspect')) {
-            // Only explicit force operations can bypass a missing legacy baseline.
-            try { merged = merge(this.ancestor(state, view.archive), local, current.data, type === 'resolve' ? action.choices : {}) }
-            catch (e) { if (type !== 'inspect') throw e; this.message = e.message; return }
+            merged = merge(this.ancestor(state), local, current.data, type === 'resolve' ? action.choices : {})
             this.conflicts = merged.conflicts
         }
         if (type === 'inspect') {
