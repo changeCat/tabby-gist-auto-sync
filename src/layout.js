@@ -5,10 +5,13 @@ const template = `<h3>Gist 同步</h3>
   <p>手动创建 Secret Gist，文件名填 <code>tabby-vault.json</code>，内容填 <code>&#123;&#125;</code>。其他设备绑定相同的 ID。</p>
   <label>Gist ID<input class="form-control" [(ngModel)]="id" autocomplete="off"></label>
   <label>GitHub 令牌<input class="form-control" type="password" [(ngModel)]="token" autocomplete="off" placeholder="Gists 读写权限"></label>
-  <label>加密密码<input class="form-control" type="password" [(ngModel)]="password" autocomplete="off" placeholder="至少 12 位，各设备使用相同密码"></label>
+  <label>加密密码<input class="form-control" [type]="showPasswords ? 'text' : 'password'" [(ngModel)]="password" autocomplete="off" spellcheck="false" placeholder="至少 12 位，各设备使用相同密码"></label>
+  <label>确认加密密码<input class="form-control" [type]="showPasswords ? 'text' : 'password'" [(ngModel)]="confirmPassword" autocomplete="off" spellcheck="false" placeholder="再次输入加密密码"></label>
+  <label><input type="checkbox" [(ngModel)]="showPasswords"> 显示加密密码</label>
+  <p class="text-danger" role="status" *ngIf="confirmPassword && confirmPassword !== password">两次输入的加密密码不一致。</p>
   <label>设备显示名<input class="form-control" [(ngModel)]="name" maxlength="64" placeholder="留空则生成，例如 Windows-a1b2c3"></label>
   <p>持有 Gist 链接的人可看到显示名和上传时间。</p>
-  <button class="btn btn-primary" [disabled]="s.busy || !id.trim() || !token.trim() || password.length < 12" (click)="connect()">验证并绑定</button>
+  <button class="btn btn-primary" [disabled]="s.busy || !id.trim() || !token.trim() || password.length < 12 || password !== confirmPassword" (click)="connect()">验证并绑定</button>
 </section>
 <ng-template #connected>
   <section class="panel rowline">

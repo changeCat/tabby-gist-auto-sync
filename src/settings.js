@@ -9,6 +9,8 @@ function settingsComponent(Service) {
             this.s = service
             this.m = service.sync
             this.token = this.password = this.id = ''
+            this.confirmPassword = ''
+            this.showPasswords = false
             this.name = this.state?.source?.name || ''
         }
         get state() { return this.s.device.read() }
@@ -16,9 +18,11 @@ function settingsComponent(Service) {
         inspect() { return this.s.perform(() => this.m.run({ type: 'inspect' })) }
         connect() {
             return this.s.perform(async () => {
+                if (this.password !== this.confirmPassword) throw new Error('两次输入的加密密码不一致。')
                 await this.m.connect({ id: this.id, password: this.password, token: this.token, name: this.name })
                 this.name = this.state.source.name
-                this.password = this.token = ''
+                this.password = this.confirmPassword = this.token = ''
+                this.showPasswords = false
             })
         }
         rename() {
