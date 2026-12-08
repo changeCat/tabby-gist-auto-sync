@@ -105,17 +105,47 @@ test('传输失败不推进基线，重试保留待上传修改', async () => {
     assert.equal(api.writes, 2)
 })
 test('存档加密与认证、拒绝错误口令和跨版本降级', async () => {
-    const archive = { format: 1, keep: 0, entries: [snapshot(data('secret profile'))] }
-    const cipher = await seal(archive, password)
+    const source = { id: 'device-a', name: '办公电脑' }
+    const archive = { format: 1, keep: 0, entries: [snapshot(data('secret profile'), source)] }
+    const cipher = await seal(archive, password, source)
     assert.ok(!cipher.includes('secret profile'))
     assert.deepEqual(await unseal(cipher, password), archive)
     await assert.rejects(unseal(cipher, 'incorrect'))
-    const parts = cipher.split('\n'), bytes = Buffer.from(parts[1], 'base64')
+    const envelope = JSON.parse(cipher)
+    assert.equal(envelope.meta.deviceName, source.name)
+    assert.ok(Number.isFinite(Date.parse(envelope.meta.updatedAt)))
+    for (const edit of [{ deviceName: '其他电脑' }, { updatedAt: '2020-01-01T00:00:00Z' }, { kdfParams: { N: 2**29, r: 8, p: 1 } }]) {
+        await assert.rejects(unseal(JSON.stringify({ ...envelope, meta: { ...envelope.meta, ...edit } }), password))
+    }
+    const bytes = Buffer.from(envelope.payload, 'base64')
     bytes[bytes.length - 1] ^= 1
-    await assert.rejects(unseal(parts[0] + '\n' + bytes.toString('base64'), password))
+    await assert.rejects(unseal(JSON.stringify({ ...envelope, payload: bytes.toString('base64') }), password))
+    await assert.rejects(unseal(JSON.stringify({ ...envelope, tag: '' }), password))
     assert.throws(() => applyToLocal({ version: 6 }, 'version: 4'))
     assert.deepEqual(portable('version: 4\nconfigSync: {}\nvault: x\nencrypted: true'), { version: 4 })
     assert.equal(hash({ a: 1, b: 2 }), hash({ b: 2, a: 1 }))
+})
+test('JSON 记录实际写入设备，重命名不改旧快照或立即上传', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await a.connect({ ...inputs, name: '办公电脑' })
+    await a.run({ type:'sync' })
+    const first = JSON.parse(api.content).meta
+    await b.connect({ ...inputs, name: '家中电脑' })
+    await b.run({ type:'sync' })
+    b.rename('笔记本')
+    assert.equal(api.writes, 1)
+    b.config.data.profiles = data('new').profiles
+    await b.run({ type:'sync' })
+    const second = JSON.parse(api.content).meta
+    assert.notEqual(first.deviceId, second.deviceId)
+    assert.equal(second.deviceName, '笔记本')
+    await a.run({ type:'sync' })
+    assert.deepEqual(a.history.map(v => v.deviceName), ['笔记本', '办公电脑'])
+    assert.equal(a.device.state.events[0].deviceName, '笔记本')
+    await a.run({ type:'keep', count:0 })
+    const trimmed = JSON.parse(api.content).meta
+    assert.equal(trimmed.deviceId, first.deviceId)
+    assert.equal(a.remoteVersion.deviceName, '笔记本')
 })
 test('手动 Gist、必填密码、绑定零写入，关闭自动同步仍可手动初始化', async () => {
     const api = cloud(), a = client(api)

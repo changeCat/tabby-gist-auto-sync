@@ -4,6 +4,8 @@ const { promisify } = require('util')
 const { gzipSync, gunzipSync } = require('zlib')
 const yaml = require('js-yaml')
 const derive = promisify(crypto.scrypt)
+const pluginVersion = require('../package.json').version
+const scryptParams = Object.freeze({ N: 16384, r: 8, p: 1 })
 const localKeys = ['configSync', 'encrypted', 'vault']
 const maxPlain = 32 * 1024 * 1024
 const maxFile = 8 * 1024 * 1024
@@ -29,21 +31,24 @@ function applyToLocal(data, raw) {
     }
     return yaml.dump(merged)
 }
-function hash(data) {
-    const stable = JSON.stringify(data, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
+function stableJSON(data) {
+    return JSON.stringify(data, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
         ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v)
-    return crypto.createHash('sha256').update(stable).digest('hex')
+}
+function hash(data) {
+    return crypto.createHash('sha256').update(stableJSON(data)).digest('hex')
 }
 function limit(value) {
     if (!Number.isInteger(value) || value < 0 || value > 100) throw new Error('历史数量须为 0 到 100 的整数。')
     return value
 }
-function snapshot(data, version = 1, operation = '上传') {
-    return { id: crypto.randomUUID(), version, operation, platform: process.platform, time: new Date().toISOString(), data }
+function snapshot(data, device, version = 1, operation = '上传') {
+    return { id: crypto.randomUUID(), version, operation, deviceId: device.id, deviceName: device.name,
+        time: new Date().toISOString(), data }
 }
-function advance(archive, data, operation = '上传') {
+function advance(archive, data, device, operation = '上传') {
     const version = archive.entries.length ? archive.entries[0].version + 1 : 1
-    return { ...archive, entries: [snapshot(data, version, operation), ...archive.entries.slice(0, archive.keep)] }
+    return { ...archive, entries: [snapshot(data, device, version, operation), ...archive.entries.slice(0, archive.keep)] }
 }
 function validate(a) {
     if (a?.format !== 1 || !Array.isArray(a.entries) || !a.entries.length ||
@@ -54,24 +59,34 @@ function validate(a) {
     }
     return a
 }
-async function seal(archive, password) {
+async function seal(archive, password, device) {
     const plain = Buffer.from(JSON.stringify(validate(archive)))
     if (plain.length > maxPlain) throw new Error('配置和历史超过 32 MiB，请减少历史数量。')
     const salt = crypto.randomBytes(16), iv = crypto.randomBytes(12)
-    const cipher = crypto.createCipheriv('aes-256-gcm', await derive(password, salt, 32), iv)
+    const meta = { version: 1, appVersion: pluginVersion, deviceId: device.id, deviceName: device.name,
+        updatedAt: new Date().toISOString(), algorithm: 'AES-256-GCM', kdf: 'scrypt', kdfParams: scryptParams,
+        salt: salt.toString('base64'), iv: iv.toString('base64') }
+    const cipher = crypto.createCipheriv('aes-256-gcm', await derive(password, salt, 32, scryptParams), iv)
+    cipher.setAAD(Buffer.from(stableJSON(meta)))
     const body = Buffer.concat([cipher.update(gzipSync(plain)), cipher.final()])
-    const file = 'tabby-sync-v1\n' + Buffer.concat([salt, iv, cipher.getAuthTag(), body]).toString('base64')
+    const file = JSON.stringify({ meta, tag: cipher.getAuthTag().toString('base64'), payload: body.toString('base64') }, null, 2)
     if (Buffer.byteLength(file) > maxFile) throw new Error('加密存档超过 8 MiB，请减少历史数量。')
     return file
 }
 async function unseal(file, password) {
-    if (typeof file !== 'string' || file.length > maxFile || !file.startsWith('tabby-sync-v1\n')) throw new Error('Gist 存档格式或大小异常。')
-    const b = Buffer.from(file.slice(file.indexOf('\n') + 1), 'base64')
+    if (typeof file !== 'string' || Buffer.byteLength(file) > maxFile) throw new Error('Gist 存档格式或大小异常。')
     try {
-        const key = await derive(password, b.subarray(0, 16), 32)
-        const cipher = crypto.createDecipheriv('aes-256-gcm', key, b.subarray(16, 28))
-        cipher.setAuthTag(b.subarray(28, 44))
-        const compressed = Buffer.concat([cipher.update(b.subarray(44)), cipher.final()])
+        const { meta, tag, payload } = JSON.parse(file)
+        if (meta.version !== 1 || meta.algorithm !== 'AES-256-GCM' || meta.kdf !== 'scrypt' ||
+            stableJSON(meta.kdfParams) !== stableJSON(scryptParams)) throw new Error('不支持的加密参数')
+        const salt = Buffer.from(meta.salt, 'base64'), iv = Buffer.from(meta.iv, 'base64')
+        const authTag = Buffer.from(tag, 'base64')
+        if (salt.length !== 16 || iv.length !== 12 || authTag.length !== 16) throw new Error('加密参数长度错误')
+        const key = await derive(password, salt, 32, scryptParams)
+        const cipher = crypto.createDecipheriv('aes-256-gcm', key, iv)
+        cipher.setAAD(Buffer.from(stableJSON(meta)))
+        cipher.setAuthTag(authTag)
+        const compressed = Buffer.concat([cipher.update(Buffer.from(payload, 'base64')), cipher.final()])
         return validate(JSON.parse(gunzipSync(compressed, { maxOutputLength: maxPlain })))
     } catch { throw new Error('无法解密或读取存档，请核对同步口令。') }
 }

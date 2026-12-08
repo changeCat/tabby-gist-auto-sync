@@ -3,7 +3,7 @@ const https = require('https')
 const { createHash } = require('crypto')
 const { deflateSync } = require('zlib')
 const { maxFile } = require('./model')
-const filename = 'tabby-sync.enc'
+const filename = 'tabby-vault.json'
 const sha = bytes => createHash('sha1').update(bytes).digest()
 const stale = () => new Error('云端版本已变化，本次写入已取消。请重新检查同步。')
 
@@ -90,7 +90,7 @@ class Github {
         const gist = JSON.parse(res.bytes)
         const file = gist.files?.[filename], head = gist.history?.[0]?.version
         if (gist.public !== false || !file || gist.truncated || Object.keys(gist.files).length !== 1 ||
-            !/^[0-9a-f]{40}$/.test(head)) throw new Error('请使用仅含 tabby-sync.enc 文件的 Secret Gist，新建时文件内容填写 init。')
+            !/^[0-9a-f]{40}$/.test(head)) throw new Error('请使用仅含 tabby-vault.json 的 Secret Gist，新建时填写空对象 {}。')
         if (file.size > maxFile) throw new Error('Gist 存档过大。')
         let content = file.content
         if (file.truncated) {
@@ -99,7 +99,7 @@ class Github {
             content = (await this.request(raw, 'GET', {})).bytes.toString()
         }
         if (typeof content !== 'string') throw new Error('无法读取 Gist 文件内容。')
-        return { head, content: content.trim() === 'init' ? null : content, etag: res.headers.etag }
+        return { head, content: /^\s*\{\s*\}\s*$/.test(content) ? null : content, etag: res.headers.etag }
     }
     async write(id, expected, content) {
         const git = 'https://gist.github.com/' + this.id(id) + '.git'

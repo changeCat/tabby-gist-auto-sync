@@ -41,6 +41,9 @@ test('GitHub 适配器拒绝公开、混用和不完整的 Gist', async () => {
     const gist = { public: false, files: { [filename]: { content: 'fixture' } }, history: [{ version: 'f'.repeat(40) }] }
     const api = new Github('test', async () => ({ status: 200, headers: {}, bytes: Buffer.from(JSON.stringify(gist)) }))
     assert.equal((await api.read(id)).content, 'fixture')
+    assert.equal(filename, 'tabby-vault.json')
+    gist.files[filename].content = '{\n  }'
+    assert.equal((await api.read(id)).content, null)
     gist.public = true
     await assert.rejects(api.read(id))
     gist.public = false; gist.files.extra = {}

@@ -3,6 +3,13 @@ const { gzipSync, gunzipSync } = require('zlib')
 const { portable, applyToLocal, hash, limit, advance, seal, unseal, direction } = require('./model')
 const { Github } = require('./github')
 const { merge } = require('./merge')
+const { randomUUID } = require('crypto')
+
+function deviceName(value) {
+    const name = value.trim()
+    if (!name || name.length > 64) throw new Error('设备显示名须为 1–64 个字符。')
+    return name
+}
 
 class Sync {
     constructor(config, device, apiFactory = token => new Github(token)) {
@@ -19,7 +26,7 @@ class Sync {
         this.keep = 10
     }
     local() { return portable(this.config.readRaw()) }
-    async connect({ token, password, id }) {
+    async connect({ token, password, id, name = '' }) {
         if (this.device.read()) throw new Error('请先断开已有连接。')
         id = id.trim()
         if (!id || !token.trim() || password.length < 12) throw new Error('请填写已有 Gist ID、令牌和至少 12 位的加密密码。')
@@ -27,16 +34,23 @@ class Sync {
         const remote = await api.read(id)
         const archive = remote.content === null ? null : await unseal(remote.content, password)
         const secrets = this.device.protect({ token: token.trim(), password })
-        const state = { id, secrets, enabled: false, strategy: 'merge', keep: 10, events: [] }
+        const deviceId = randomUUID()
+        const platform = { win32: 'Windows', darwin: 'macOS', linux: 'Linux' }[process.platform] || 'Tabby'
+        const source = { id: deviceId, name: deviceName(name.trim() || platform + '-' + deviceId.slice(0, 6)) }
+        const state = { id, secrets, source, enabled: false, strategy: 'merge', keep: 10, events: [] }
         this.device.save(state)
         this.show({ ...remote, id, secrets, archive }, hash(this.local()), state)
         this.message = '已绑定 · 自动同步已关闭'
+    }
+    rename(value) {
+        const state = this.device.read()
+        this.device.save({ ...state, source: { ...state.source, name: deviceName(value) } })
     }
     show(view, localHash, state) {
         this.cache = view
         this.observed = { head: view.head, local: localHash, id: state.id }
         const entries = view.archive?.entries || []
-        this.history = entries.map(({ id, time, operation, version, platform }) => ({ id, time, operation, version, platform }))
+        this.history = entries.map(({ id, time, operation, version, deviceName }) => ({ id, time, operation, version, deviceName }))
         this.remoteVersion = this.history[0] || null
         this.keep = view.archive?.keep ?? state.keep
     }
@@ -117,7 +131,7 @@ class Sync {
             this.device.protect(gzipSync(Buffer.from(JSON.stringify(target))).toString('base64'))
         if (upload) {
             const archive = view.archive || { format: 1, keep: this.keep, entries: [] }
-            await this.publish(api, state, view, advance(archive, target, label), password)
+            await this.publish(api, state, view, advance(archive, target, state.source, label), password)
         }
         if (download) {
             const raw = this.config.readRaw()
@@ -128,7 +142,8 @@ class Sync {
         const base = { cloud: targetHash, local: download ? hash(this.local()) : localHash }
         const version = this.remoteVersion
         if (upload || download || !state.ancestor || state.synced?.id !== version.id || state.base?.local !== base.local) {
-            const event = { operation: upload || download ? label : '一致', version: version.version, time: new Date().toISOString() }
+            const event = { operation: upload || download ? label : '一致', version: version.version,
+                deviceName: version.deviceName, time: new Date().toISOString() }
             this.device.save({ ...state, base, ancestor: nextAncestor, synced: version,
                 events: [event, ...(state.events || [])].slice(0, 100) })
         }
@@ -136,7 +151,7 @@ class Sync {
         this.message = upload || download ? '已' + label : '两端已同步'
     }
     async publish(api, state, view, archive, password) {
-        const head = await api.write(state.id, view.head, await seal(archive, password))
+        const head = await api.write(state.id, view.head, await seal(archive, password, state.source))
         this.show({ ...view, head, archive, etag: undefined }, this.observed.local, state)
     }
 }

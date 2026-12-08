@@ -2,10 +2,12 @@
 const template = `<h3>Gist 同步</h3>
 <section class="panel" *ngIf="!state; else connected">
   <h4>绑定已有 Gist</h4>
-  <p>手动创建 Secret Gist，文件名填 <code>tabby-sync.enc</code>，内容填 <code>init</code>。其他设备绑定相同的 ID。</p>
+  <p>手动创建 Secret Gist，文件名填 <code>tabby-vault.json</code>，内容填 <code>&#123;&#125;</code>。其他设备绑定相同的 ID。</p>
   <label>Gist ID<input class="form-control" [(ngModel)]="id" autocomplete="off"></label>
   <label>GitHub 令牌<input class="form-control" type="password" [(ngModel)]="token" autocomplete="off" placeholder="Gists 读写权限"></label>
   <label>加密密码<input class="form-control" type="password" [(ngModel)]="password" autocomplete="off" placeholder="至少 12 位，各设备使用相同密码"></label>
+  <label>设备显示名<input class="form-control" [(ngModel)]="name" maxlength="64" placeholder="留空则生成，例如 Windows-a1b2c3"></label>
+  <p>持有 Gist 链接的人可看到显示名和上传时间。</p>
   <button class="btn btn-primary" [disabled]="s.busy || !id.trim() || !token.trim() || password.length < 12" (click)="connect()">验证并绑定</button>
 </section>
 <ng-template #connected>
@@ -26,7 +28,7 @@ const template = `<h3>Gist 同步</h3>
     <section class="panel"><small>本地版本</small><strong>{{ state.synced ? 'v' + state.synced.version : '尚未同步' }}</strong>
       <small>{{ state.base && s.configHash !== state.base.local ? '本机有待同步修改' : (state.synced?.time | date:'yyyy/MM/dd HH:mm:ss') }}</small></section>
     <section class="panel"><small>远端版本</small><strong>{{ m.remoteVersion ? 'v' + m.remoteVersion.version : m.observed ? '待初始化' : '待检查' }}</strong>
-      <small>{{ m.remoteVersion?.time | date:'yyyy/MM/dd HH:mm:ss' }}</small></section>
+      <small>{{ m.remoteVersion?.time | date:'yyyy/MM/dd HH:mm:ss' }} {{ m.remoteVersion?.deviceName }}</small></section>
   </div>
   <section class="panel" *ngIf="m.conflicts.length || editor">
     <h4>冲突检查</h4><p>可保留整份本机或云端配置，也可逐项处理后合并。</p>
@@ -42,15 +44,18 @@ const template = `<h3>Gist 同步</h3>
     <button class="btn btn-secondary" (click)="editor = null">取消编辑</button></div></div>
   </section>
   <section class="panel"><h4>同步历史</h4><p *ngIf="!state.events?.length">尚无本机同步记录</p>
-    <div class="scroll"><div class="event" *ngFor="let e of state.events"><i></i><div>{{e.operation}} <small>v{{e.version}}</small><small class="block">{{e.time | date:'yyyy/MM/dd HH:mm:ss'}}</small></div></div></div>
+    <div class="scroll"><div class="event" *ngFor="let e of state.events"><i></i><div>{{e.operation}} <small>v{{e.version}}</small><small class="block">{{e.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{e.deviceName}}</small></div></div></div>
   </section>
   <section class="panel"><h4>云端历史版本</h4><label>保留数量（当前版本另计，0–100）</label>
     <div class="actions"><input class="form-control count" type="number" aria-label="历史版本保留数量" min="0" max="100" [ngModel]="newCount ?? m.keep" (ngModelChange)="newCount = $event">
     <button class="btn btn-secondary" [disabled]="s.busy || newCount == null || newCount === m.keep || !m.observed" (click)="act('keep')">保存数量</button></div>
     <div class="scroll"><div class="rowline history" *ngFor="let v of m.history | slice:1">
-    <span>v{{v.version}} · {{v.operation}} <small>{{v.time | date:'yyyy/MM/dd HH:mm:ss'}}</small></span>
+    <span>v{{v.version}} · {{v.operation}} <small>{{v.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{v.deviceName}}</small></span>
     <button class="btn btn-link" [disabled]="s.busy" (click)="act('restore', v.id)">恢复</button></div></div>
   </section>
+  <section class="panel"><label>本机显示名<input class="form-control" [(ngModel)]="name" maxlength="64"></label>
+    <p>下次写入 Gist 时使用此名称。持有链接的人可见。</p>
+    <button class="btn btn-secondary" [disabled]="s.busy || !name.trim() || name.trim() === state.source?.name" (click)="rename()">保存名称</button></section>
   <section class="panel rowline"><div><small>已绑定 Gist</small><code class="block">{{state.id}}</code></div><button class="btn btn-secondary" [disabled]="s.busy" (click)="disconnect()">断开连接</button></section>
 </ng-template>
 <p aria-live="polite">{{s.busy ? '处理中…' : m.message}}</p><p *ngIf="s.error" class="text-danger">{{s.error}}</p>`
