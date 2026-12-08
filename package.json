@@ -1,6 +1,6 @@
 {
   "name": "tabby-gist-auto-sync",
-  "version": "0.2.0",
+  "version": "0.1.0",
   "author": "Tabby Gist Auto Sync contributors",
   "description": "Encrypted automatic GitHub Gist configuration sync for Tabby Desktop",
   "keywords": [

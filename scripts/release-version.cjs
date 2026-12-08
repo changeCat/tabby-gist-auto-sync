@@ -16,7 +16,12 @@ function releaseTag (tags, tagsAtCommit, requested = '') {
         if (requested && requested !== existing) { throw Error('该提交已有版本 ' + existing) }
         return existing
     }
-    const latest = tags.filter(tag => stableTag.test(tag)).sort(compareTags).at(-1) || 'v0.0.0'
+    const latest = tags.filter(tag => stableTag.test(tag)).sort(compareTags).at(-1)
+    if (!latest) {
+        const first = 'v' + require('../package.json').version
+        if (requested && requested !== first) { throw Error('首次发布使用项目版本 ' + first) }
+        return first
+    }
     if (requested) {
         if (compareTags(requested, latest) <= 0) { throw Error('指定版本必须高于 ' + latest) }
         return requested
@@ -27,9 +32,7 @@ function releaseTag (tags, tagsAtCommit, requested = '') {
 
 if (require.main === module) {
     const list = (...args) => execFileSync('git', ['tag', '--list', ...args], { encoding: 'utf8' }).trim().split(/\r?\n/)
-    const tags = list()
-    const firstVersion = tags.some(t => stableTag.test(t)) ? '' : 'v' + require('../package.json').version
-    const tag = releaseTag(tags, list('--points-at', 'HEAD'), process.env.REQUESTED_TAG?.trim() || firstVersion)
+    const tag = releaseTag(list(), list('--points-at', 'HEAD'), process.env.REQUESTED_TAG?.trim())
     appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + tag.slice(1) + '\n')
     console.log('发布版本 ' + tag)
 }
