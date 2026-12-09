@@ -62,4 +62,4 @@ function merge(base, local, cloud, choices = {}) {
     }
     return { data: visit([], base, local, cloud), conflicts }
 }
-module.exports = { merge }
+module.exports = { merge, keyed }

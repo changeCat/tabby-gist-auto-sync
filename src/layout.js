@@ -36,6 +36,25 @@ const template = `<h3>Gist 同步</h3>
     <section class="panel"><small>远端版本</small><strong>{{ m.remoteVersion ? 'v' + m.remoteVersion.version : m.observed ? '待初始化' : '待检查' }}</strong>
       <small>{{ m.remoteVersion?.time | date:'yyyy/MM/dd HH:mm:ss' }} {{ m.remoteVersion?.deviceName }}</small></section>
   </div>
+  <ng-template #diffPanel>
+    <section class="panel" *ngIf="comparison as diff">
+      <div class="rowline"><h4>本机与云端 v{{diff.version}} 的差异（{{diff.rows.length}}）</h4>
+        <button class="btn btn-link" (click)="comparison = null; detail = null">关闭比较</button></div>
+      <p *ngIf="s.configHash !== diff.localHash">本机配置已变化，此处显示比较时的内容。</p>
+      <p *ngIf="!diff.rows.length">两份同步配置一致。</p>
+      <p *ngIf="diff.rows.length">行号对应两侧格式化后的 JSON。点击参数查看差异和前后各两行。</p>
+      <article *ngFor="let row of diff.rows | slice:0:diff.limit">
+        <button class="btn btn-link diff-field" [attr.aria-expanded]="detail?.row === row" (click)="toggleDifference(row)">
+          <code>{{row.path}}</code> · {{row.kind}}</button>
+        <small class="block">本机 {{row.localLine ? 'L' + row.localLine : '（不存在）'}} · 云端 {{row.cloudLine ? 'L' + row.cloudLine : '（不存在）'}}</small>
+        <div class="versions" *ngIf="detail?.row === row">
+          <div><small>本机</small><pre>{{detail.local}}</pre></div><div><small>云端 v{{diff.version}}</small><pre>{{detail.cloud}}</pre></div>
+        </div>
+      </article>
+      <button class="btn btn-link" *ngIf="diff.rows.length > diff.limit" (click)="diff.limit = diff.limit + 20">显示更多差异</button>
+    </section>
+  </ng-template>
+  <ng-container *ngIf="comparison && !comparison.historical"><ng-container *ngTemplateOutlet="diffPanel"></ng-container></ng-container>
   <section class="panel" *ngIf="m.conflicts.length || editor">
     <h4>冲突检查</h4><p>可逐项处理，或在上方选择强制上传或下载，再点击「立即同步」。</p>
     <div class="actions">
@@ -48,15 +67,22 @@ const template = `<h3>Gist 同步</h3>
     </article><div class="actions"><button class="btn btn-primary" [disabled]="s.busy" (click)="resolve()">应用处理结果并合并</button>
     <button class="btn btn-secondary" (click)="editor = null">取消编辑</button></div></div>
   </section>
-  <section class="panel"><h4>同步历史</h4><p *ngIf="!state.events?.length">尚无本机同步记录</p>
-    <div class="scroll"><div class="event" *ngFor="let e of state.events"><i></i><div>{{e.operation}} <small>v{{e.version}}</small><small class="block">{{e.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{e.deviceName}}</small></div></div></div>
+  <section class="panel"><h4>本机同步历史</h4><p *ngIf="!state.events?.length">尚无本机同步记录</p>
+    <div class="scroll"><div class="event" *ngFor="let e of state.events | slice:0:(allEvents ? 100 : 5)"><i></i><div>{{e.operation}} <small>v{{e.version}}</small><small class="block">{{e.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{e.deviceName}}</small></div></div></div>
+    <button class="btn btn-link" *ngIf="state.events?.length > 5" [attr.aria-expanded]="!!allEvents" (click)="allEvents = !allEvents">{{allEvents ? '只看最近 5 条' : '展开全部（' + state.events.length + ' 条）'}}</button>
   </section>
   <section class="panel"><h4>云端历史版本</h4><label>保留数量（当前版本另计，0–100）</label>
     <div class="actions"><input class="form-control count" type="number" aria-label="历史版本保留数量" min="0" max="100" [ngModel]="newCount ?? m.keep" (ngModelChange)="newCount = $event">
     <button class="btn btn-secondary" [disabled]="s.busy || newCount == null || newCount === m.keep || !m.observed" (click)="act('keep')">保存数量</button></div>
     <div class="scroll"><div class="rowline history" *ngFor="let v of m.history | slice:1">
     <span>v{{v.version}} · {{v.operation}} <small>{{v.time | date:'yyyy/MM/dd HH:mm:ss'}} · {{v.deviceName}}</small></span>
-    <button class="btn btn-link" [disabled]="s.busy" (click)="act('restore', v.id)">恢复</button></div></div>
+    <div><button class="btn btn-link" [attr.aria-expanded]="preview?.entry.id === v.id" (click)="viewVersion(v.id)">{{preview?.entry.id === v.id ? '收起' : '查看'}}</button>
+    <button class="btn btn-link" [disabled]="s.busy" (click)="act('restore', v.id)">恢复</button></div></div></div>
+    <div *ngIf="preview"><h5>v{{preview.entry.version}} 配置快照</h5><pre>{{preview.text}}</pre>
+      <button class="btn btn-link" (click)="compare(preview.entry, true)">与本机比较</button>
+      <button class="btn btn-link" (click)="viewVersion(preview.entry.id)">关闭快照</button>
+      <ng-container *ngIf="comparison?.historical"><ng-container *ngTemplateOutlet="diffPanel"></ng-container></ng-container>
+    </div>
   </section>
   <section class="panel"><label for="gist-device-name">本机显示名</label>
     <div class="setting-controls">
@@ -74,10 +100,22 @@ const template = `<h3>Gist 同步</h3>
   <section class="panel rowline"><div><small>已绑定 Gist</small><code class="block">{{state.id}}</code></div><button class="btn btn-secondary" [disabled]="s.busy" (click)="disconnect()">断开连接</button></section>
 </ng-template>
 <p aria-live="polite">{{s.busy ? '处理中…' : m.message}}</p><p *ngIf="s.error" class="text-danger">{{s.error}}</p>`
-const styles = `:host { display:block; width:100%; max-width:880px; }
+const styles = `:host {
+  display:block; width:100%; max-width:880px; background:transparent;
+  --line:rgba(193,211,226,.30); --secondary:#e0e8ee; --text:#f4f7fa;
+  color:var(--text); text-shadow:0 1px 3px rgba(12,18,24,.9);
+}
 h3 { margin:0 0 16px; } h4,label { font-size:14px; font-weight:600; margin:0; } h5 { font-size:14px; }
-.panel { border:1px solid rgba(132,150,175,.23); border-radius:10px; padding:16px; margin:0 0 12px; background:rgba(108,127,155,.055); }
-p,small { font-size:12px; opacity:.8; } p { margin:4px 0 0; } label,.block,strong { display:block; } .form-control { margin:7px 0; }
+.panel { border:1px solid var(--line); border-radius:8px; padding:16px; margin:0 0 12px; background:rgba(32,44,56,.20); }
+p,small { font-size:12px; color:var(--secondary); } p { margin:4px 0 0; } label,.block,strong { display:block; }
+.form-control { margin:7px 0; color:var(--text); background-color:rgba(34,48,61,.64); border:1px solid var(--line); }
+.form-control:disabled { color:var(--secondary); background-color:rgba(34,48,61,.48); }
+.form-control::placeholder { color:var(--secondary); opacity:.85; }
+select option { color:var(--text); background-color:#30404e; }
+.btn-secondary { color:var(--text); background-color:rgba(34,48,61,.64); border-color:var(--line); }
+.btn-secondary:hover:enabled { background-color:rgba(42,76,97,.85); }
+.btn-link, code { color:#c3ebff; text-shadow:inherit; }
+:focus-visible { outline:2px solid #8dd7f7; outline-offset:2px; }
 .panel + p { margin:10px 0; } .rowline,.actions,.event { display:flex; align-items:center; gap:10px; }
 .rowline { justify-content:space-between; } .actions { margin-top:10px; flex-wrap:wrap; }
 .setting-controls { display:flex; flex-wrap:wrap; align-items:center; gap:8px; margin-top:7px; }
@@ -87,10 +125,12 @@ p,small { font-size:12px; opacity:.8; } p { margin:4px 0 0; } label,.block,stron
 .switch span { display:block; border-radius:50%; width:15px; height:15px; background:#151a22; transition:transform .15s; }
 .switch[aria-checked=true] { background:#32b8f5; } .switch[aria-checked=true] span { transform:translateX(16px); }
 .versions { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; } strong { font-size:18px; margin:6px 0 2px; }
-.scroll { max-height:205px; overflow:auto; } .event,.history,article { border-top:1px solid rgba(132,150,175,.18); margin-top:8px; padding-top:8px; }
+.scroll { max-height:205px; overflow:auto; } .event,.history,article { border-top:1px solid var(--line); margin-top:8px; padding-top:8px; }
 .event i { border-radius:50%; background:#26bf75; width:8px; height:8px; flex:none; }
 .count { width:6ch; min-width:4rem; margin:0; text-align:center; appearance:textfield; }
 .count::-webkit-inner-spin-button, .count::-webkit-outer-spin-button { -webkit-appearance:none; margin:0; }
-pre { font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; } code { overflow-wrap:anywhere; }
+pre { color:var(--text); background:rgba(34,48,61,.64); border:1px solid var(--line); border-radius:6px; padding:8px;
+  font-size:12px; white-space:pre-wrap; overflow-wrap:anywhere; max-height:200px; overflow:auto; } code { overflow-wrap:anywhere; }
+.diff-field { white-space:normal; text-align:left; padding:0; }
 @media(max-width:520px){ .versions { grid-template-columns:1fr; } .rowline { flex-wrap:wrap; } }`
 module.exports = { template, styles }

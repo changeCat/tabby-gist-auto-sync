@@ -4,6 +4,37 @@ const assert = require('node:assert/strict')
 const { Sync } = require('../src/sync')
 const { hash, portable, seal, unseal, snapshot, applyToLocal } = require('../src/model')
 const yaml = require('js-yaml')
+const { compareConfigs } = require('../src/diff')
+
+test('参数差异按 ID 对齐，标明两侧 JSON 行号、上下文及独立顺序变化', () => {
+    const profile = port => ({ id: 'p', options: { host: 'server', port, user: 'demo' } })
+    const local = { version: 4, profiles: [profile(22), { id: 'q' }] }
+    const cloud = { profiles: [{ id: 'q' }, profile(2200)], version: 4 }
+    const rows = compareConfigs(local, cloud)
+    assert.deepEqual(rows.map(r => [r.path, r.kind]), [
+        ['profiles', '顺序不同'], ['profiles[id="p"].options.port', '值不同'],
+    ])
+    const port = rows[1]
+    const lines = value => JSON.stringify(value, null, 2).split('\n')
+    for (const [value, line, context] of [[local, port.localLine, port.localContext()], [cloud, port.cloudLine, port.cloudContext()]]) {
+        assert.match(lines(value)[line - 1], /"port":/)
+        assert.equal(context.split('\n').length, 5)
+        assert.ok(context.includes('› ' + line + ' │ ' + lines(value)[line - 1]))
+        assert.match(context, /"host": "server"/)
+        assert.match(context, /"user": "demo"/)
+    }
+    assert.deepEqual(compareConfigs(local, { profiles: local.profiles, version: 4 }), [])
+})
+
+test('比较标示新增、删除、普通数组索引及只有符号区别的参数名', () => {
+    const rows = compareConfigs({ profiles: [{ id: 'p' }], a: [null, 3], 'a.b': true },
+        { profiles: [{ id: 'q' }], a: [null, 4], 'a.b': {} })
+    assert.deepEqual(rows.map(r => [r.path, r.kind]), [
+        ['profiles[id="p"]', '仅本机'], ['profiles[id="q"]', '仅云端'], ['a[1]', '值不同'], ['["a.b"]', '值不同'],
+    ])
+    assert.equal(rows[0].cloudContext(), '（不存在）')
+    assert.equal(rows[1].localLine, undefined)
+})
 
 const password = 'example-sync-password'
 const data = n => ({ version: 4, profiles: [{ id: 'demo', name: n }] })
@@ -38,6 +69,42 @@ async function start(device) {
     if (!device.remoteVersion) await device.run({ type: 'keep', count: 2 })
     await device.run()
 }
+test('设置页查看历史与比较只读取选中的快照，保留本机、云端和同步基线', async () => {
+    const Module = require('node:module')
+    const load = Module._load
+    let Settings
+    try {
+        Module._load = function (id, ...args) {
+            if (id === '@angular/core') return { Component: () => () => {}, Inject: () => () => {} }
+            return load.call(this, id, ...args)
+        }
+        Settings = require('../src/settings').settingsComponent(class {})
+    } finally { Module._load = load }
+    const api = cloud(), sync = client(api)
+    await start(sync)
+    sync.config.data.profiles = data('B').profiles
+    await sync.run()
+    sync.config.data.profiles = data('C').profiles
+    const state = JSON.stringify(sync.device.read())
+    const settings = new Settings({ device: sync.device, sync, perform: fn => fn() })
+    await settings.inspect()
+    assert.equal(settings.comparison.version, 2)
+    const historical = sync.history[1]
+    settings.viewVersion(historical.id)
+    assert.deepEqual(JSON.parse(settings.preview.text), data('A'))
+    settings.compare(settings.preview.entry, true)
+    assert.equal(settings.comparison.version, 1)
+    const [row] = settings.comparison.rows
+    settings.toggleDifference(row)
+    assert.match(settings.detail.local, /"name": "C"/)
+    assert.match(settings.detail.cloud, /"name": "A"/)
+    settings.viewVersion(historical.id)
+    assert.equal(settings.preview, null)
+    assert.equal(settings.comparison, null)
+    assert.equal(api.writes, 2)
+    assert.equal(JSON.stringify(sync.device.read()), state)
+    assert.deepEqual(sync.local(), data('C'))
+})
 test('新存档默认保留 30 个旧版本，绑定已有存档沿用云端数量', async () => {
     const api = cloud(), a = client(api)
     await a.connect(inputs)

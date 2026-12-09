@@ -3,6 +3,7 @@ const { Component, Inject } = require('@angular/core')
 const { hash } = require('./model')
 const { proxyAddress } = require('./network')
 const { template, styles } = require('./layout')
+const { compareConfigs } = require('./diff')
 
 function settingsComponent(Service) {
     class Settings {
@@ -17,8 +18,29 @@ function settingsComponent(Service) {
             this.proxy = this.state?.proxy || ''
         }
         get state() { return this.s.device.read() }
-        ngOnInit() { if (this.state && !this.s.busy) this.inspect() }
-        inspect() { return this.s.perform(() => this.m.run({ type: 'inspect' })) }
+        ngOnInit() { if (this.state && !this.s.busy) this.inspect(false) }
+        inspect(showDiff = true) {
+            return this.s.perform(async () => {
+                if (showDiff) this.comparison = null
+                await this.m.run({ type: 'inspect' })
+                if (showDiff && this.m.remoteVersion) this.compare(this.m.cache.archive.entries[0])
+                if (showDiff && !this.m.remoteVersion) this.m.message = '云端尚无版本可比较'
+            })
+        }
+        compare(entry, historical = false) {
+            const local = this.m.local()
+            this.comparison = { version: entry.version, historical, localHash: hash(local), rows: compareConfigs(local, entry.data), limit: 20 }
+            this.detail = null
+        }
+        toggleDifference(row) {
+            this.detail = this.detail?.row === row ? null : { row, local: row.localContext(), cloud: row.cloudContext() }
+        }
+        viewVersion(id) {
+            if (this.comparison?.historical) this.comparison = this.detail = null
+            if (this.preview?.entry.id === id) { this.preview = null; return }
+            const entry = this.m.cache?.archive?.entries.find(item => item.id === id)
+            this.preview = entry && { entry, text: this.display(entry.data) }
+        }
         connect() {
             return this.s.perform(async () => {
                 if (this.password !== this.confirmPassword) throw new Error('两次输入的加密密码不一致。')
@@ -55,6 +77,8 @@ function settingsComponent(Service) {
                 if (this.state?.id !== id) throw new Error('连接已改变。')
                 localStorage.removeItem(this.s.key)
                 this.editor = null
+                this.comparison = this.detail = this.preview = null
+                this.allEvents = false
                 this.strategy = 'merge'
                 this.m.reset()
             })
@@ -81,6 +105,7 @@ function settingsComponent(Service) {
                 await this.m.run(action)
                 this.newCount = undefined
                 this.editor = null
+                this.comparison = this.detail = this.preview = null
             })
         }
         review() {
@@ -98,6 +123,7 @@ function settingsComponent(Service) {
                 if (rows.some(r => !r.side)) throw new Error('请处理每一项冲突。')
                 await this.m.run({ ...observed, type: 'resolve', choices })
                 this.editor = null
+                this.comparison = this.detail = null
             })
         }
     }
