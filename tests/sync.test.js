@@ -2,7 +2,7 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { Sync } = require('../src/sync')
-const { hash, portable, seal, unseal, snapshot, applyToLocal } = require('../src/model')
+const { hash, portable, seal, unseal, snapshot, applyToLocal, requiresRestart } = require('../src/model')
 const yaml = require('js-yaml')
 const { compareConfigs } = require('../src/diff')
 
@@ -58,7 +58,9 @@ function client(api, initial = 'A') {
         data: { ...data(initial), configSync: { token: 'local-token' }, vault: 'only-here' },
         readRaw() { return yaml.dump(this.data) },
         async writeRaw(raw) { this.data = yaml.load(raw) },
-        requestRestart() {}
+        getDefaults() { return { language: null, pluginBlacklist: [] } },
+        restartRequests: 0,
+        requestRestart() { this.restartRequests++ }
     }
     const device = { read() { return this.state }, save(s) { this.state = s }, protect: JSON.stringify, unlock: JSON.parse }
     return new Sync(config, device, () => api)
@@ -69,6 +71,47 @@ async function start(device) {
     if (!device.remoteVersion) await device.run({ type: 'keep', count: 2 })
     await device.run()
 }
+test('普通配置同步无需重启，混合变更和历史恢复按接收端实际改动提示一次', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a); await start(b)
+    a.config.data.profiles = data('renamed').profiles
+    a.config.data.groups = [{ id: 'dev', name: '测试' }]
+    a.config.data.hotkeys = { copy: ['Ctrl-C'] }
+    a.config.data.pluginBlacklist = []
+    await a.run(); await b.run()
+    assert.deepEqual(b.local(), a.local())
+    assert.equal(b.config.restartRequests, 0)
+
+    const previous = b.remoteVersion.id
+    a.config.data.profiles = data('another').profiles
+    a.config.data.language = 'zh-CN'
+    a.config.data.pluginBlacklist = ['some-plugin']
+    await a.run(); await b.run(); await b.run()
+    assert.equal(a.config.restartRequests, 0)
+    assert.equal(b.config.restartRequests, 1)
+    await b.run({ ...b.observed, type: 'restore', version: previous })
+    assert.equal(b.config.restartRequests, 2)
+    assert.equal(b.local().language, undefined)
+})
+
+test('按本机平台与默认值判断是否重启，忽略禁用插件列表的顺序', () => {
+    const changed = (config, platform) => requiresRestart({}, config, {}, platform)
+    assert.equal(changed({ appearance: { opacity: 0.8 } }, 'linux'), true)
+    assert.equal(changed({ appearance: { opacity: 0.8 } }, 'win32'), false)
+    assert.equal(changed({ hideTray: true }, 'linux'), false)
+    assert.equal(changed({ hideTray: true }, 'darwin'), true)
+    assert.equal(changed({ hacks: { disableVibrancyWhileDragging: true } }, 'darwin'), false)
+    assert.equal(changed({ hacks: { disableVibrancyWhileDragging: true } }, 'win32'), true)
+    const touchBar = { hacks: { disableTouchBar: true } }
+    assert.equal(changed(touchBar, 'darwin'), false)
+    assert.equal(requiresRestart({}, touchBar, { hacks: { disableTouchBar: false } }, 'darwin'), true)
+    assert.equal(changed({ terminal: { sixel: true } }, 'linux'), true)
+    const defaults = { appearance: { frame: 'native' } }
+    assert.equal(requiresRestart({ appearance: { frame: 'native' } }, {}, defaults), false)
+    assert.equal(requiresRestart({ appearance: { frame: 'thin' } }, {}, defaults), true)
+    assert.equal(requiresRestart({ pluginBlacklist: ['a', 'b'] }, { pluginBlacklist: ['b', 'a'] }, {}), false)
+})
+
 test('设置页查看历史与比较只读取选中的快照，保留本机、云端和同步基线', async () => {
     const Module = require('node:module')
     const load = Module._load

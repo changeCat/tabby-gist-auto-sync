@@ -1,6 +1,6 @@
 'use strict'
 const { gzipSync, gunzipSync } = require('zlib')
-const { portable, applyToLocal, hash, limit, advance, seal, unseal, direction } = require('./model')
+const { portable, applyToLocal, requiresRestart, hash, limit, advance, seal, unseal, direction } = require('./model')
 const { Github } = require('./github')
 const { proxyAddress } = require('./network')
 const { merge } = require('./merge')
@@ -143,7 +143,7 @@ class Sync {
             const raw = this.config.readRaw()
             if (hash(portable(raw)) !== localHash) throw new Error('同步期间本机配置已修改，请重新合并。')
             await this.config.writeRaw(applyToLocal(target, raw))
-            this.config.requestRestart()
+            if (requiresRestart(local, target, this.config.getDefaults())) this.config.requestRestart()
         }
         const base = { cloud: targetHash, local: download ? hash(this.local()) : localHash }
         const version = this.remoteVersion

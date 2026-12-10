@@ -1,6 +1,6 @@
 'use strict'
 const crypto = require('crypto')
-const { promisify } = require('util')
+const { promisify, isDeepStrictEqual } = require('util')
 const { gzipSync, gunzipSync } = require('zlib')
 const yaml = require('js-yaml')
 const derive = promisify(crypto.scrypt)
@@ -30,6 +30,28 @@ function applyToLocal(data, raw) {
         if (Object.hasOwn(current, key)) merged[key] = current[key]
     }
     return yaml.dump(merged)
+}
+
+// Settings for which Tabby's built-in settings pages request an application restart.
+function requiresRestart(before, after, defaults, platform = process.platform) {
+    const paths = ['language', 'enableAnalytics', 'pluginBlacklist', 'appearance.frame',
+        'terminal.focusFollowsMouse', 'terminal.sixel', 'hacks.disableGPU']
+    if (platform === 'linux') paths.push('appearance.opacity')
+    else paths.push('hideTray')
+    if (platform === 'win32') paths.push('hacks.disableVibrancyWhileDragging')
+    if (platform === 'darwin' && defaults.hacks?.disableTouchBar !== undefined) paths.push('hacks.disableTouchBar')
+
+    return paths.some(path => {
+        const keys = path.split('.')
+        const read = config => keys.reduce((value, key) => value?.[key], config)
+        const effective = config => {
+            const raw = read(config)
+            const value = raw === undefined ? read(defaults) : raw
+            // Only membership changes which plugins Tabby loads.
+            return path === 'pluginBlacklist' && Array.isArray(value) ? new Set(value) : value
+        }
+        return !isDeepStrictEqual(effective(before), effective(after))
+    })
 }
 function stableJSON(data) {
     return JSON.stringify(data, (_, v) => v && typeof v === 'object' && !Array.isArray(v)
@@ -96,4 +118,4 @@ function direction(base, local, cloud) {
     if (base.cloud === cloud) return base.local === local ? 'equal' : 'push'
     return base.local === local ? 'pull' : 'conflict'
 }
-module.exports = { portable, applyToLocal, hash, limit, snapshot, advance, seal, unseal, direction, maxFile }
+module.exports = { portable, applyToLocal, requiresRestart, hash, limit, snapshot, advance, seal, unseal, direction, maxFile }
