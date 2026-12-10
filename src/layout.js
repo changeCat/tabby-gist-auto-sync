@@ -1,5 +1,6 @@
 'use strict'
-const template = `<h3>Gist 同步</h3>
+const { version } = require('../package.json')
+const template = `<h3>Gist 同步 <small>插件版本 v${version}</small></h3>
 <section class="panel" *ngIf="!state; else connected">
   <h4>绑定已有 Gist</h4>
   <p>手动创建 Secret Gist，文件名填 <code>tabby-vault.json</code>，内容填 <code>&#123;&#125;</code>。其他设备绑定相同的 ID。</p>

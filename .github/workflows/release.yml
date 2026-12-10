@@ -44,8 +44,7 @@ jobs:
         env:
           VERSION: ${{ steps.plan.outputs.version }}
         run: |
-          npm version "$VERSION" --no-git-tag-version --allow-same-version --ignore-scripts
-          npm run pack:release
+          TABBY_BUILD_VERSION="$VERSION" npm run pack:release
           echo "archive=tabby-gist-auto-sync-$VERSION.zip" >> "$GITHUB_OUTPUT"
 
       - name: Test plugin and macOS installation

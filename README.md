@@ -47,6 +47,8 @@ npm run pack:release
 node tests/install-release.cjs
 ```
 
-`src/` 构建到 `dist/`。发布脚本先执行 `npm pack`，再将含依赖的 tgz 与 Windows、macOS 安装器打成 `tabby-gist-auto-sync-<版本>.zip`。客户端无需安装 Git，本地协议测试需要 Git。安装测试在 Windows 或 macOS 的临时目录验证安装、升级、与其他插件共存及损坏包回滚。
+`npm run build` 和 `npm run pack:release` 会查询 `origin` 的正式版本标签，并将计算出的版本写入 `package.json` 和 `package-lock.json`。有新提交或本地改动时使用下一补丁版本。重复构建同一份改动会复用该版本，重新构建已发布的干净提交则使用该提交的标签。构建期间需要能访问 Git 远端。
+
+`src/` 构建到 `dist/`。发布脚本先执行 `npm pack`，再将含依赖的 tgz 与 Windows、macOS 安装器打成 `tabby-gist-auto-sync-<版本>.zip`。安装后可在 **设置 → Gist 自动同步** 的标题旁查看插件版本。客户端无需安装 Git。安装测试在 Windows 或 macOS 的临时目录验证安装、升级、与其他插件共存及损坏包回滚。
 
 GitHub Actions 沿用参考项目的发布流程。推送到 main 或 master 后，macOS 构建 ZIP 并测试，Windows 验证同一 ZIP 后发布 Release。首次推送发布 v0.1.0。之后推送新的修改提交时，发布流程默认递增补丁号（例如 v0.1.1）。重新运行同一已发布提交时复用原标签。

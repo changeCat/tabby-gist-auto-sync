@@ -1,5 +1,7 @@
 const { execFileSync } = require('node:child_process')
-const { appendFileSync } = require('node:fs')
+const { appendFileSync, readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { isDeepStrictEqual } = require('node:util')
 
 const stableTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
 
@@ -30,11 +32,61 @@ function releaseTag (tags, tagsAtCommit, requested = '') {
     return [major, minor, Number(patch) + 1].join('.')
 }
 
-if (require.main === module) {
-    const list = (...args) => execFileSync('git', ['tag', '--list', ...args], { encoding: 'utf8' }).trim().split(/\r?\n/)
-    const tag = releaseTag(list(), list('--points-at', 'HEAD'), process.env.REQUESTED_TAG?.trim())
-    appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + tag.slice(1) + '\n')
-    console.log('发布版本 ' + tag)
+function git (cwd, ...args) {
+    return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim()
 }
 
-module.exports = { releaseTag }
+// Building stamps only the project's own version fields. Rebuilding that same
+// checkout must still recognize its published tag.
+function hasLocalChanges (cwd) {
+    const manifests = ['package.json', 'package-lock.json']
+    const otherChanges = git(cwd, 'status', '--porcelain', '--', '.', ...manifests.map(name => ':(exclude)' + name))
+    if (otherChanges) return true
+    return manifests.some(name => {
+        const committed = JSON.parse(git(cwd, 'show', 'HEAD:' + name))
+        const current = JSON.parse(readFileSync(join(cwd, name), 'utf8'))
+        current.version = committed.version
+        if (current.packages?.[''] && committed.packages?.['']) {
+            current.packages[''].version = committed.packages[''].version
+        }
+        return !isDeepStrictEqual(current, committed)
+    })
+}
+
+function buildVersion (cwd, requested = '') {
+    const refs = git(cwd, 'ls-remote', '--tags', 'origin', 'v*')
+    const head = git(cwd, 'rev-parse', 'HEAD')
+    const tags = [], tagsAtHead = []
+    for (const line of refs.split(/\r?\n/)) {
+        const match = /^(\S+)\s+refs\/tags\/(v[\d.]+)(?:\^\{\})?$/.exec(line)
+        if (!match || !stableTag.test(match[2])) continue
+        tags.push(match[2])
+        if (match[1] === head) tagsAtHead.push(match[2])
+    }
+    const existing = tagsAtHead.length && !hasLocalChanges(cwd) ? tagsAtHead : []
+    return releaseTag(tags, existing, requested).slice(1)
+}
+
+function stampVersion () {
+    const cwd = join(__dirname, '..')
+    const version = process.env.TABBY_BUILD_VERSION ?? buildVersion(cwd)
+    if (!stableTag.test('v' + version)) throw Error('无效构建版本 ' + version)
+    if (require('../package.json').version !== version) {
+        execFileSync(process.execPath, [process.env.npm_execpath, 'version', version,
+            '--no-git-tag-version', '--allow-same-version', '--ignore-scripts'], { cwd, stdio: 'inherit' })
+    }
+    console.log('构建版本 v' + version)
+    return version
+}
+
+if (require.main === module) {
+    if (process.argv.includes('--stamp')) {
+        stampVersion()
+    } else {
+        const version = buildVersion(join(__dirname, '..'), process.env.REQUESTED_TAG?.trim())
+        if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'version=' + version + '\n')
+        console.log('发布版本 v' + version)
+    }
+}
+
+module.exports = { releaseTag, buildVersion, stampVersion }

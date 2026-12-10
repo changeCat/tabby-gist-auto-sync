@@ -2,7 +2,9 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { execFileSync } = require('node:child_process')
 const { zipSync } = require('fflate')
-const { name, version } = require('../package.json')
+const { name } = require('../package.json')
+const { stampVersion } = require('./release-version.cjs')
+const version = stampVersion()
 
 const repo = path.resolve(__dirname, '..')
 const archive = `${name}-${version}`
@@ -15,7 +17,7 @@ function addFile (filename, entry, mode = 0o100644) {
 
 try {
     execFileSync(process.execPath, [process.env.npm_execpath, 'pack', '--pack-destination', stage], {
-        cwd: repo, stdio: 'inherit',
+        cwd: repo, stdio: 'inherit', env: { ...process.env, TABBY_BUILD_VERSION: version },
     })
     addFile(path.join(stage, archive + '.tgz'), name + '.tgz')
     addFile(path.join(__dirname, 'install.cmd'), 'install.cmd')

@@ -62,6 +62,8 @@ try {
     verifyBoth()
     const manifest = require(path.join(target, 'package.json'))
     assert.equal(manifest.version, version)
+    const { template } = require(path.join(target, 'dist', 'layout'))
+    assert.ok(template.includes('插件版本 v' + version + '</small>'))
     assert.ok(manifest.keywords.includes('tabby-plugin'))
     assert.ok(fs.existsSync(path.join(target, manifest.main)))
 
