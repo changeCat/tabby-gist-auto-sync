@@ -3,13 +3,7 @@ const { appendFileSync, readFileSync } = require('node:fs')
 const { join } = require('node:path')
 const { isDeepStrictEqual } = require('node:util')
 
-const stableTag = /^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/
-
-function compareTags (a, b) {
-    const left = a.slice(1).split('.').map(Number)
-    const right = b.slice(1).split('.').map(Number)
-    return left[0] - right[0] || left[1] - right[1] || left[2] - right[2]
-}
+const { stableTag, compareTags } = require('../src/version')
 
 function releaseTag (tags, tagsAtCommit, requested = '') {
     if (requested && !stableTag.test(requested)) { throw Error('请使用 vX.Y.Z 格式的发布标签') }

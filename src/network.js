@@ -30,9 +30,19 @@ async function networkSession(address, electron) {
 async function request(url, method, headers, body, address, electron = require('@electron/remote')) {
     const dest = new URL(url)
     const stage = method === 'PATCH' ? '上传 Gist' : dest.hostname === 'api.github.com' ? '读取 Gist' : '下载存档'
+    return send(dest, method, headers, body, address, electron, stage, maxFile + 1024 * 1024, false,
+        '，请检查令牌权限、Gist ID 或请求限额。')
+}
+
+function getReleaseFile(url, address, asset = false, electron = require('@electron/remote')) {
+    return send(new URL(url), 'GET', {}, undefined, address, electron,
+        asset ? '下载插件更新' : '检查插件更新', asset ? 32 * 1024 * 1024 : 1024 * 1024, asset)
+}
+
+async function send(dest, method, headers, body, address, electron, stage, limit, followRedirects, httpHint = '。') {
     const label = stage + '（' + dest.hostname + '）'
     const session = await networkSession(proxyAddress(address), electron)
-    const req = electron.net.request({ url: dest.href, method, session, redirect: 'error', credentials: 'omit',
+    const req = electron.net.request({ url: dest.href, method, session, redirect: followRedirects ? 'follow' : 'error', credentials: 'omit',
         cache: 'no-store', headers: { 'User-Agent': 'Tabby-Gist-Auto-Sync', ...headers } })
     let timer
     try {
@@ -54,12 +64,12 @@ async function request(url, method, headers, body, address, electron = require('
                 res.on('aborted', () => fail('连接中断'))
                 res.on('end', () => {
                     if ((status < 200 || status >= 300) && status !== 304) {
-                        reject(new Error(label + '返回 HTTP ' + status + '，请检查令牌权限、Gist ID 或请求限额。'))
+                        reject(new Error(label + '返回 HTTP ' + status + httpHint))
                     } else resolve({ bytes: Buffer.concat(chunks), headers: { etag: Array.isArray(etag) ? etag[0] : etag }, status })
                 })
                 res.on('data', chunk => {
                     size += chunk.length
-                    if (size <= maxFile + 1024 * 1024) chunks.push(Buffer.from(chunk))
+                    if (size <= limit) chunks.push(Buffer.from(chunk))
                     else { reject(new Error(label + '响应过大。')); req.abort() }
                 })
             })
@@ -68,4 +78,4 @@ async function request(url, method, headers, body, address, electron = require('
     } finally { clearTimeout(timer) }
 }
 
-module.exports = { request, proxyAddress }
+module.exports = { request, proxyAddress, getReleaseFile }

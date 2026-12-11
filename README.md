@@ -6,6 +6,12 @@
 
 解压发布 ZIP。Windows 运行 `install.cmd`，macOS 运行 `install.command`，然后完整退出并重开 Tabby。在 **设置 → Gist 自动同步** 中配置。安装器面向 Tabby 的标准用户目录，包内包含运行依赖。使用自定义插件目录时，可在该目录用 npm 安装 ZIP 内的本地 tgz。
 
+## 更新插件
+
+在 **设置 → Gist 自动同步** 点击 **检查更新**。发现新的 GitHub 正式版后，点击 **安装更新**。安装完成后完整退出并重开 Tabby，新版即生效。无需绑定 Gist 或填写 GitHub 令牌。检查和下载使用页面中的代理地址，留空时使用 Tabby 的网络会话。
+
+旧版本如果没有 **检查更新** 按钮，先按上面的 ZIP 安装步骤升级一次。之后仍可随时使用 ZIP 手动升级。
+
 ## 首次绑定
 
 1. 在 [GitHub Gist](https://gist.github.com/) 手动创建 **Secret Gist**。新建一个文件，文件名为 `tabby-vault.json`，内容填空 JSON 对象 `{}`。请给本插件单独使用这个 Gist。

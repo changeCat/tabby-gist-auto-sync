@@ -2,10 +2,11 @@
 const { Injectable, Inject, NgModule, NgZone } = require('@angular/core')
 const { CommonModule } = require('@angular/common')
 const { FormsModule } = require('@angular/forms')
-const { ConfigService, PlatformService, NotificationsService } = require('tabby-core')
+const { ConfigService, PlatformService, NotificationsService, BOOTSTRAP_DATA } = require('tabby-core')
 const { SettingsTabProvider } = require('tabby-settings')
 const { Sync } = require('./sync')
 const { hash } = require('./model')
+const { checkUpdate, installUpdate } = require('./update')
 
 function secureStorage() {
     const remote = require('@electron/remote')
@@ -16,7 +17,9 @@ function secureStorage() {
     return storage
 }
 class SyncService {
-    constructor(config, platform, notifications, zone) {
+    constructor(config, platform, notifications, zone, bootstrap) {
+        this.config = config
+        this.pluginsPath = bootstrap.userPluginsPath
         this.zone = zone
         this.platform = platform
         this.notifications = notifications
@@ -37,6 +40,29 @@ class SyncService {
             setInterval(() => this.schedule(250), 60000)
             this.schedule(0)
         })
+    }
+    async updatePlugin(proxy, install = false) {
+        if (this.updateBusy || this.restartVersion || (install && !this.availableUpdate)) return
+        this.updateBusy = true
+        this.updateError = ''
+        this.updateMessage = install ? '正在下载并安装更新…' : '正在检查更新…'
+        try {
+            if (install) {
+                this.restartVersion = await installUpdate(this.pluginsPath, this.availableUpdate, proxy)
+                this.availableUpdate = null
+                this.updateMessage = '已安装 v' + this.restartVersion + '，请重启 Tabby 生效。'
+                this.config.requestRestart()
+            } else {
+                this.availableUpdate = null
+                this.availableUpdate = await checkUpdate(proxy)
+                this.updateMessage = this.availableUpdate ? '发现新版本 v' + this.availableUpdate.version : '未发现更新版本。'
+            }
+        } catch (error) {
+            this.updateMessage = ''
+            this.updateError = (install ? '安装更新失败：' : '检查更新失败：') + error.message
+        } finally {
+            this.zone.run(() => { this.updateBusy = false })
+        }
     }
     schedule(ms) {
         clearTimeout(this.timer)
@@ -69,6 +95,7 @@ Inject(ConfigService)(SyncService, undefined, 0)
 Inject(PlatformService)(SyncService, undefined, 1)
 Inject(NotificationsService)(SyncService, undefined, 2)
 Inject(NgZone)(SyncService, undefined, 3)
+Inject(BOOTSTRAP_DATA)(SyncService, undefined, 4)
 Injectable()(SyncService)
 
 const { settingsComponent } = require('./settings')

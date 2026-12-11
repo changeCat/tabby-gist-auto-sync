@@ -9,7 +9,7 @@ const windows = process.platform === 'win32'
 assert.ok(windows || process.platform === 'darwin', 'Run on Windows or macOS')
 const archive = path.resolve(__dirname, '..', `${name}-${version}.zip`)
 const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'tabby install test-'))
-try {
+async function run () {
     const release = path.join(scratch, 'release')
     const home = path.join(scratch, 'user home')
     const appData = windows ? path.join(home, 'AppData', 'Roaming') : path.join(home, 'Library', 'Application Support')
@@ -75,6 +75,42 @@ try {
     assert.ok(!fs.existsSync(obsolete))
     assert.equal(fs.readFileSync(config, 'utf8'), 'preserve')
 
+    // Exercise the installed updater using the exact ZIP shipped to users.
+    const { installUpdate } = require(path.join(target, 'dist', 'update'))
+    const { createHash } = require('node:crypto')
+    const bytes = fs.readFileSync(archive)
+    const update = { version, digest: 'sha256:' + createHash('sha256').update(bytes).digest('hex'), size: bytes.length }
+    const get = async () => ({ bytes })
+    const installedManifest = path.join(target, 'package.json')
+    fs.writeFileSync(installedManifest, JSON.stringify({ ...manifest, version: '0.0.0' }))
+    fs.writeFileSync(obsolete, 'old version')
+    const before = fs.readFileSync(rootManifest, 'utf8')
+    await assert.rejects(installUpdate(plugins, { ...update, digest: 'invalid' }, '', get, target), /校验失败/)
+    await assert.rejects(installUpdate(plugins, { ...update, version: '99.0.0' }, '', get, target), /不一致/)
+    assert.equal(fs.readFileSync(rootManifest, 'utf8'), before)
+    assert.ok(fs.existsSync(obsolete))
+    // A failure to register the new package after the directory swap must roll back.
+    const originalRename = fs.promises.rename
+    fs.promises.rename = async (from, to) => {
+        if (to === rootManifest) throw new Error('manifest locked')
+        return originalRename(from, to)
+    }
+    try {
+        await assert.rejects(installUpdate(plugins, update, '', get, target), /manifest locked/)
+        assert.ok(fs.existsSync(obsolete))
+        assert.equal(JSON.parse(fs.readFileSync(installedManifest)).version, '0.0.0')
+        assert.equal(fs.readFileSync(rootManifest, 'utf8'), before)
+    } finally {
+        fs.promises.rename = originalRename
+    }
+    assert.equal(await installUpdate(plugins, update, '', get, target), version)
+    assert.equal(JSON.parse(fs.readFileSync(installedManifest)).version, version)
+    assert.ok(!fs.existsSync(obsolete))
+    assert.deepEqual(JSON.parse(fs.readFileSync(rootManifest)), registered)
+    assert.equal(fs.readFileSync(config, 'utf8'), 'preserve')
+    verifyBoth()
+    assert.equal(await installUpdate(plugins, update, '', get, target), version)
+
     // Reinstall Sync Config using npm's reifier after Gist plugin installation.
     fs.rmSync(target, { recursive: true })
     manage('--no-save', syncSpec)
@@ -96,7 +132,8 @@ try {
     assert.notEqual(failed.status, 0)
     assert.equal(fs.readFileSync(rootManifest, 'utf8'), previousManifest)
     verifyBoth()
-    console.log('Passed installation, upgrade, both plugin install orders, offline recovery and invalid archive checks.')
-} finally {
-    fs.rmSync(scratch, { recursive: true, force: true })
+    console.log('Passed manual installation, in-app update, integrity checks, both plugin install orders and offline recovery.')
 }
+run().finally(() => {
+    fs.rmSync(scratch, { recursive: true, force: true })
+}).catch(error => { console.error(error); process.exitCode = 1 })
