@@ -1,14 +1,13 @@
 'use strict'
 const { version } = require('../package.json')
-const template = `<div class="panel">
-  <div class="rowline"><h3>Gist 同步 <small>插件版本 v${version}</small></h3>
-    <div class="update-buttons">
-      <button class="btn btn-secondary" [disabled]="s.updateBusy || s.restartVersion" (click)="s.updatePlugin(proxy)">检查更新</button>
-      <button class="btn btn-primary" *ngIf="s.availableUpdate" [disabled]="s.updateBusy" (click)="s.updatePlugin(proxy, true)">安装更新 v{{s.availableUpdate.version}}</button>
-    </div>
-  </div>
-  <p role="status" *ngIf="s.updateMessage">{{s.updateMessage}}</p>
-  <p role="alert" class="text-danger" *ngIf="s.updateError">{{s.updateError}}</p>
+const template = `<div class="panel plugin-heading">
+  <h3>Gist 同步</h3>
+  <span class="version-check"><small>插件版本 v${version}</small>
+    <button class="btn btn-link btn-sm" [disabled]="s.updateBusy || s.restartVersion" (click)="s.updatePlugin(proxy)">检查更新</button>
+  </span>
+  <button class="btn btn-primary btn-sm" *ngIf="s.availableUpdate" [disabled]="s.updateBusy" (click)="s.updatePlugin(proxy, true)">安装更新 v{{s.availableUpdate.version}}</button>
+  <small role="status" *ngIf="s.updateMessage">{{s.updateMessage}}</small>
+  <small role="alert" class="text-danger" *ngIf="s.updateError">{{s.updateError}}</small>
 </div>
 <section class="panel" *ngIf="!state; else connected">
   <h4>绑定已有 Gist</h4>
@@ -115,7 +114,10 @@ const styles = `:host {
   --line:rgba(193,211,226,.30); --secondary:#e0e8ee; --text:#f4f7fa;
   color:var(--text); text-shadow:0 1px 3px rgba(12,18,24,.9);
 }
-h3 { margin:0; } .update-buttons { display:flex; flex-wrap:wrap; gap:8px; }
+h3 { margin:0; }
+.plugin-heading { display:flex; align-items:center; flex-wrap:wrap; gap:4px 8px; overflow-wrap:anywhere; }
+.version-check { display:inline-flex; align-items:center; gap:6px; white-space:nowrap; }
+.version-check button { padding:2px 4px; font-size:12px; }
 h4,label { font-size:14px; font-weight:600; margin:0; } h5 { font-size:14px; }
 .panel { border:1px solid var(--line); border-radius:8px; padding:16px; margin:0 0 12px; background:rgba(32,44,56,.20); }
 p,small { font-size:12px; color:var(--secondary); } p { margin:4px 0 0; } label,.block,strong { display:block; }
