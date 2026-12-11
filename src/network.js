@@ -34,9 +34,10 @@ async function request(url, method, headers, body, address, electron = require('
         '，请检查令牌权限、Gist ID 或请求限额。')
 }
 
-function getReleaseFile(url, address, asset = false, electron = require('@electron/remote')) {
+function getReleaseFile(url, address, kind = false, electron = require('@electron/remote')) {
+    const asset = kind === true
     return send(new URL(url), 'GET', {}, undefined, address, electron,
-        asset ? '下载插件更新' : '检查插件更新', asset ? 32 * 1024 * 1024 : 1024 * 1024, asset)
+        asset ? '下载插件更新' : '检查插件更新', asset ? 32 * 1024 * 1024 : 1024 * 1024, asset || kind === 'page')
 }
 
 async function send(dest, method, headers, body, address, electron, stage, limit, followRedirects, httpHint = '。') {
@@ -64,7 +65,7 @@ async function send(dest, method, headers, body, address, electron, stage, limit
                 res.on('aborted', () => fail('连接中断'))
                 res.on('end', () => {
                     if ((status < 200 || status >= 300) && status !== 304) {
-                        reject(new Error(label + '返回 HTTP ' + status + httpHint))
+                        reject(Object.assign(new Error(label + '返回 HTTP ' + status + httpHint), { status }))
                     } else resolve({ bytes: Buffer.concat(chunks), headers: { etag: Array.isArray(etag) ? etag[0] : etag }, status })
                 })
                 res.on('data', chunk => {
