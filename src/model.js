@@ -16,17 +16,45 @@ function configObject(value) {
     }
     return value
 }
-function portable(raw) {
-    const data = configObject(yaml.load(raw))
+// Some manually imported SSH profiles have inline passwords instead of
+// entries in Tabby's password store. Keep those local, including on restore.
+function sshOptions(data) {
+    const result = []
+    const add = (scope, options) => {
+        if (!options) return
+        const { host, port, user } = options
+        result.push([JSON.stringify([...scope, host, port, user]), options])
+    }
+    add(['global'], data.profileDefaults?.ssh?.options)
+    for (const group of Array.isArray(data.groups) ? data.groups : []) {
+        if (group) add(['group', group.id], group.defaults?.ssh?.options)
+    }
+    for (const profile of Array.isArray(data.profiles) ? data.profiles : []) {
+        if (profile?.type === 'ssh') add(['profile', profile.id, profile.group], profile.options)
+    }
+    return result
+}
+function syncConfig(config) {
+    const data = structuredClone(configObject(config))
     for (const key of localKeys) delete data[key]
+    for (const [, options] of sshOptions(data)) {
+        if (typeof options.password === 'string') delete options.password
+    }
     return data
+}
+function portable(raw) {
+    return syncConfig(yaml.load(raw))
 }
 function applyToLocal(data, raw) {
     const current = configObject(yaml.load(raw))
     if (data.version > current.version) throw new Error('请先将本机 Tabby 升级到与来源设备兼容的版本。')
-    const merged = { ...configObject(data) }
+    const merged = syncConfig(data)
+    const passwords = new Map(sshOptions(current))
+    for (const [key, options] of sshOptions(merged)) {
+        const password = passwords.get(key)?.password
+        if (typeof password === 'string') options.password = password
+    }
     for (const key of localKeys) {
-        delete merged[key]
         if (Object.hasOwn(current, key)) merged[key] = current[key]
     }
     return yaml.dump(merged)
@@ -73,6 +101,10 @@ function advance(archive, data, device, operation = '上传') {
     return { ...archive, entries: [snapshot(data, device, version, operation), ...archive.entries.slice(0, archive.keep)] }
 }
 function validate(a) {
+    if (a?.sshPasswords !== undefined && (!a.sshPasswords || typeof a.sshPasswords !== 'object' ||
+        Array.isArray(a.sshPasswords) || Object.values(a.sshPasswords).some(v => typeof v !== 'string'))) {
+        throw new Error('无法识别 SSH 密码存档。')
+    }
     if (a?.format !== 1 || !Array.isArray(a.entries) || !a.entries.length ||
         a.entries.length > limit(a.keep) + 1 || a.entries.some(e =>
             !e || typeof e.id !== 'string' || !Number.isSafeInteger(e.version) || e.version < 1 ||
@@ -118,4 +150,4 @@ function direction(base, local, cloud) {
     if (base.cloud === cloud) return base.local === local ? 'equal' : 'push'
     return base.local === local ? 'pull' : 'conflict'
 }
-module.exports = { portable, applyToLocal, requiresRestart, hash, limit, snapshot, advance, seal, unseal, direction, maxFile }
+module.exports = { portable, syncConfig, applyToLocal, requiresRestart, hash, limit, snapshot, advance, seal, unseal, direction, maxFile }

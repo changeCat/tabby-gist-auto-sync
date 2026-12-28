@@ -1,6 +1,6 @@
 'use strict'
 const { Component, Inject } = require('@angular/core')
-const { hash } = require('./model')
+const { hash, syncConfig } = require('./model')
 const { proxyAddress } = require('./network')
 const { template, styles } = require('./layout')
 const { compareConfigs } = require('./diff')
@@ -29,7 +29,7 @@ function settingsComponent(Service) {
         }
         compare(entry, historical = false) {
             const local = this.m.local()
-            this.comparison = { version: entry.version, historical, localHash: hash(local), rows: compareConfigs(local, entry.data), limit: 20 }
+            this.comparison = { version: entry.version, historical, localHash: hash(local), rows: compareConfigs(local, syncConfig(entry.data)), limit: 20 }
             this.detail = null
         }
         toggleDifference(row) {
@@ -39,7 +39,7 @@ function settingsComponent(Service) {
             if (this.comparison?.historical) this.comparison = this.detail = null
             if (this.preview?.entry.id === id) { this.preview = null; return }
             const entry = this.m.cache?.archive?.entries.find(item => item.id === id)
-            this.preview = entry && { entry, text: this.display(entry.data) }
+            this.preview = entry && { entry, text: this.display(syncConfig(entry.data)) }
         }
         connect() {
             return this.s.perform(async () => {
@@ -49,6 +49,17 @@ function settingsComponent(Service) {
                 this.proxy = this.state.proxy
                 this.password = this.confirmPassword = this.token = ''
                 this.showPasswords = false
+            })
+        }
+        editPassword() {
+            this.passwordEdit = { id: this.state.id, original: '', next: '', confirmation: '' }
+        }
+        changePassword() {
+            const { id, original, next, confirmation } = this.passwordEdit
+            return this.s.perform(async () => {
+                await this.m.changePassword(id, original, next, confirmation)
+                this.passwordEdit = this.editor = this.comparison = this.detail = this.preview = null
+                this.newCount = undefined
             })
         }
         saveProxy() {
@@ -76,7 +87,7 @@ function settingsComponent(Service) {
             return this.s.perform(() => {
                 if (this.state?.id !== id) throw new Error('连接已改变。')
                 localStorage.removeItem(this.s.key)
-                this.editor = null
+                this.editor = this.passwordEdit = null
                 this.comparison = this.detail = this.preview = null
                 this.allEvents = false
                 this.strategy = 'merge'
@@ -92,6 +103,11 @@ function settingsComponent(Service) {
                 if (enabled) await this.m.run()
             })
         }
+        async setSSH(enabled) {
+            const id = this.state.id
+            if (enabled && !await this.confirm('允许本机读写 Tabby 已保存的 SSH 登录密码，并随配置加密同步到此 Gist？知道同步加密密码且能读取存档的人可以解密这些密码。')) return
+            return this.s.perform(() => this.m.setSSH(id, enabled))
+        }
         async act(type, version) {
             const strategy = this.strategy
             const observed = type === 'sync' && strategy === 'merge' ? {} : { ...this.m.observed, local: hash(this.m.local()) }
@@ -99,7 +115,9 @@ function settingsComponent(Service) {
             const effective = type === 'sync' ? strategy : type
             const prompts = { push: '以本机配置覆盖云端？', pull: '以云端配置覆盖本机？', restore: '恢复这个版本并同步到本机？' }
             if (type === 'sync') this.strategy = 'merge'
-            if (prompts[effective] && !await this.confirm(prompts[effective])) return
+            const warning = this.state.syncSSH && ['push', 'pull'].includes(effective)
+                ? ' 同名主机、端口和用户名对应的 SSH 登录密码也将按此方向覆盖。' : ''
+            if (prompts[effective] && !await this.confirm(prompts[effective] + warning)) return
             if (type === 'keep' && action.count < this.m.keep && !await this.confirm('减少保留数量将裁剪可恢复版本，继续？')) return
             return this.s.perform(async () => {
                 await this.m.run(action)

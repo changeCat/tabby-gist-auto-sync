@@ -28,6 +28,13 @@ const template = `<div class="panel plugin-heading">
     <div><h4>自动同步</h4><p>后台正常合并两端修改，冲突时暂停。</p></div>
     <button class="switch" role="switch" aria-label="自动同步" [attr.aria-checked]="state.enabled" [disabled]="s.busy" (click)="setAutoSync(!state.enabled)"><span></span></button>
   </section>
+  <section class="panel rowline">
+    <div><h4>加密同步 SSH 登录密码</h4>
+      <p>每台设备单独开启。按主机、端口和用户名匹配，只同步 Tabby 已保存的登录密码，不含私钥和私钥口令。</p>
+      <p *ngIf="state.syncSSH">下次同步时生效。关闭开关不会删除已上传的密码。恢复配置历史不会回滚密码。</p>
+    </div>
+    <button class="switch" role="switch" aria-label="加密同步 SSH 登录密码" [attr.aria-checked]="!!state.syncSSH" [disabled]="s.busy" (click)="setSSH(!state.syncSSH)"><span></span></button>
+  </section>
   <section class="panel">
     <label for="gist-strategy">同步策略（点击「立即同步」时执行）</label>
     <p>{{strategy === 'push' ? '仅本次以本机为准，覆盖云端差异。' : strategy === 'pull' ? '仅本次以云端为准，覆盖本机差异。' : '合并两端独立修改，遇到冲突时暂停并等待检查。'}}</p>
@@ -91,6 +98,24 @@ const template = `<div class="panel plugin-heading">
       <button class="btn btn-link" (click)="compare(preview.entry, true)">与本机比较</button>
       <button class="btn btn-link" (click)="viewVersion(preview.entry.id)">关闭快照</button>
       <ng-container *ngIf="comparison?.historical"><ng-container *ngTemplateOutlet="diffPanel"></ng-container></ng-container>
+    </div>
+  </section>
+  <section class="panel">
+    <div class="rowline"><h4>同步加密密码</h4>
+      <button *ngIf="!passwordEdit" class="btn btn-secondary" [disabled]="s.busy" (click)="editPassword()">修改加密密码</button>
+    </div>
+    <div *ngIf="passwordEdit as form">
+      <p>当前存档和插件内历史将用新密码重新加密。GitHub 旧提交仍可用原密码解密。</p>
+      <p>其他设备也在这里输入本机原密码和相同的新密码，即可更新本机凭据。</p>
+      <label>原加密密码<input class="form-control" type="password" [(ngModel)]="form.original" autocomplete="off" [disabled]="s.busy"></label>
+      <label>新加密密码<input class="form-control" type="password" [(ngModel)]="form.next" autocomplete="new-password" placeholder="至少 12 位" [disabled]="s.busy"></label>
+      <label>确认新加密密码<input class="form-control" type="password" [(ngModel)]="form.confirmation" autocomplete="new-password" placeholder="再次输入新密码" [disabled]="s.busy"></label>
+      <p class="text-danger" role="status" *ngIf="form.next && form.next === form.original">新加密密码不能与原密码相同。</p>
+      <p class="text-danger" role="status" *ngIf="form.confirmation && form.next !== form.confirmation">两次输入的新加密密码不一致。</p>
+      <div class="actions">
+        <button class="btn btn-primary" [disabled]="s.busy || !form.original || form.next.length < 12 || form.next === form.original || form.next !== form.confirmation" (click)="changePassword()">确认修改</button>
+        <button class="btn btn-secondary" [disabled]="s.busy" (click)="passwordEdit = null">取消</button>
+      </div>
     </div>
   </section>
   <section class="panel"><label for="gist-device-name">本机显示名</label>

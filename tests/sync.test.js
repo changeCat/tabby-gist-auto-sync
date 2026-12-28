@@ -5,6 +5,7 @@ const { Sync } = require('../src/sync')
 const { hash, portable, seal, unseal, snapshot, applyToLocal, requiresRestart } = require('../src/model')
 const yaml = require('js-yaml')
 const { compareConfigs } = require('../src/diff')
+const { tabbyPasswords } = require('../src/ssh')
 
 test('参数差异按 ID 对齐，标明两侧 JSON 行号、上下文及独立顺序变化', () => {
     const profile = port => ({ id: 'p', options: { host: 'server', port, user: 'demo' } })
@@ -112,7 +113,7 @@ test('按本机平台与默认值判断是否重启，忽略禁用插件列表�
     assert.equal(requiresRestart({ pluginBlacklist: ['a', 'b'] }, { pluginBlacklist: ['b', 'a'] }, {}), false)
 })
 
-test('设置页查看历史与比较只读取选中的快照，保留本机、云端和同步基线', async () => {
+function settingsClass() {
     const Module = require('node:module')
     const load = Module._load
     let Settings
@@ -123,6 +124,10 @@ test('设置页查看历史与比较只读取选中的快照，保留本机、�
         }
         Settings = require('../src/settings').settingsComponent(class {})
     } finally { Module._load = load }
+    return Settings
+}
+test('设置页查看历史与比较只读取选中的快照，保留本机、云端和同步基线', async () => {
+    const Settings = settingsClass()
     const api = cloud(), sync = client(api)
     await start(sync)
     sync.config.data.profiles = data('B').profiles
@@ -148,6 +153,192 @@ test('设置页查看历史与比较只读取选中的快照，保留本机、�
     assert.equal(JSON.stringify(sync.device.read()), state)
     assert.deepEqual(sync.local(), data('C'))
 })
+const nextPassword = 'different-sync-password'
+test('设置页改密校验三次输入，重加密全部历史，其他设备仅更新本机凭据', async () => {
+    const api = cloud(), a = client(api), b = client(api)
+    await start(a); await start(b)
+    a.config.data.profiles = data('v2').profiles
+    await a.run()
+    const before = await unseal(api.content, password), writes = api.writes
+    const Settings = settingsClass()
+    const settings = new Settings({ device: a.device, sync: a, perform: fn => fn() })
+    settings.editPassword()
+    const form = settings.passwordEdit
+    form.original = 'incorrect'
+    form.next = form.confirmation = nextPassword
+    await assert.rejects(settings.changePassword(), /原加密密码/)
+    form.original = password
+    form.next = 'short'
+    await assert.rejects(settings.changePassword(), /12/)
+    form.next = password
+    await assert.rejects(settings.changePassword(), /不一致/)
+    form.confirmation = password
+    await assert.rejects(settings.changePassword(), /相同/)
+    assert.equal(api.writes, writes)
+    form.next = form.confirmation = nextPassword
+    await settings.changePassword()
+    assert.equal(settings.passwordEdit, null)
+    assert.equal(api.writes, writes + 1)
+    assert.deepEqual(await unseal(api.content, nextPassword), before)
+    await assert.rejects(unseal(api.content, password))
+    await assert.rejects(b.run(), /无法解密/)
+    await b.changePassword(inputs.id, password, nextPassword, nextPassword)
+    await b.run(); await a.run()
+    assert.equal(api.writes, writes + 1)
+    assert.deepEqual(a.local(), b.local())
+    assert.deepEqual(b.device.unlock(b.device.state.secrets), { token: inputs.token, password: nextPassword })
+})
+
+test('空 Gist 改密不初始化，远端改写失败保留原密码，云端保存后本机失败可重试', async () => {
+    const api = cloud(), a = client(api)
+    await a.connect(inputs)
+    await a.changePassword(inputs.id, password, nextPassword, nextPassword)
+    assert.equal(api.writes, 0)
+    await a.run({ type: 'sync' })
+    const write = api.write, save = a.device.save
+    const rotate = () => a.changePassword(inputs.id, nextPassword, password, password)
+    api.write = () => { throw new Error('offline') }
+    await assert.rejects(rotate(), /offline/)
+    assert.equal(a.device.unlock(a.device.state.secrets).password, nextPassword)
+    api.write = write
+    a.device.save = () => { throw new Error('disk') }
+    await assert.rejects(rotate(), /本机保存失败/)
+    a.device.save = save
+    await rotate()
+    assert.equal(api.writes, 2)
+    assert.equal(a.device.unlock(a.device.state.secrets).password, password)
+})
+
+const sshOptions = { host: 'demo.example', user: 'tester', port: 22 }
+const sshProfile = { type: 'ssh', id: 'ssh:demo', options: { host: sshOptions.host } }
+const sshProfiles = { getConfigProxyForProfile: p => ({ options: { ...sshOptions, ...p.options } }) }
+test('手填 SSH 密码不会上传或出现在旧快照预览，本机保留匹配连接的密码', async () => {
+    const api = cloud(), a = client(api)
+    const options = { ...sshOptions, password: 'inline-secret' }
+    a.config.data.profiles = [{ ...sshProfile, options }]
+    a.config.data.groups = [{ id: 'demo', defaults: { ssh: { options: { ...options } } } }]
+    a.config.data.profileDefaults = { ssh: { options: { ...options } } }
+    await start(a)
+    assert.ok(!JSON.stringify(await unseal(api.content, password)).includes('inline-secret'))
+    const local = a.local(), raw = a.config.readRaw()
+    const applied = yaml.load(applyToLocal({ ...local, language: 'en' }, raw))
+    assert.equal(applied.profiles[0].options.password, 'inline-secret')
+    local.profiles[0].options.host = 'different.example'
+    assert.equal(yaml.load(applyToLocal(local, raw)).profiles[0].options.password, undefined)
+    const Settings = settingsClass()
+    const settings = new Settings({ device: a.device, sync: a })
+    const old = a.cache.archive.entries[0]
+    old.data.profiles[0].options.password = 'legacy-secret'
+    settings.viewVersion(old.id)
+    assert.ok(!settings.preview.text.includes('legacy-secret'))
+    settings.compare(old)
+    assert.deepEqual(settings.comparison.rows, [])
+})
+
+function sshClient(api, initial) {
+    const sync = client(api)
+    sync.config.data.profiles = [sshProfile]
+    const keychain = {
+        value: initial, reads: 0,
+        async loadPassword({ options }) {
+            assert.deepEqual(options, sshOptions)
+            this.reads++
+            return this.value ?? null
+        },
+        async savePassword({ options }, value) {
+            assert.deepEqual(options, sshOptions)
+            this.value = value
+        }
+    }
+    sync.openPasswords = tabbyPasswords(() => sshProfiles, () => ({ isEnabled: () => false }), () => keychain)
+    sync.keychain = keychain
+    return sync
+}
+
+test('密码同步按设备启用，配置不变也双向同步，密码不进入历史、配置、界面和本机基线明文', async () => {
+    const api = cloud(), a = sshClient(api, 'ssh-demo-secret'), b = sshClient(api)
+    await start(a); await start(b)
+    assert.equal(a.keychain.reads, 0)
+    a.setSSH(inputs.id, true)
+    await a.run({ type: 'inspect' })
+    assert.equal(a.keychain.reads, 0)
+    await a.run()
+    const archive = await unseal(api.content, password)
+    assert.deepEqual(Object.values(archive.sshPasswords), ['ssh-demo-secret'])
+    for (const item of [api.content, archive.entries, a.history, a.device.state, a.local()]) {
+        assert.ok(!JSON.stringify(item).includes('ssh-demo-secret'))
+    }
+    b.config.data.language = 'en'
+    await b.run()
+    assert.equal(b.keychain.reads, 0)
+    b.setSSH(inputs.id, true)
+    await b.run()
+    assert.equal(b.keychain.value, 'ssh-demo-secret')
+    b.keychain.value = 'updated-secret'
+    await b.run(); await a.run()
+    assert.equal(a.keychain.value, 'updated-secret')
+    const writes = api.writes
+    await a.run(); await b.run()
+    assert.equal(api.writes, writes)
+    await a.changePassword(inputs.id, password, nextPassword, nextPassword)
+    assert.deepEqual(Object.values((await unseal(api.content, nextPassword)).sshPasswords), ['updated-secret'])
+    await a.run({ type: 'restore', version: a.history[1].id })
+    assert.deepEqual(Object.values((await unseal(api.content, nextPassword)).sshPasswords), ['updated-secret'])
+})
+
+test('SSH 密码冲突不泄漏、不覆盖，强制方向生效，密码删除不传播，写入失败可重试', async () => {
+    const api = cloud(), a = sshClient(api, 'left'), b = sshClient(api, 'right')
+    await start(a); await start(b)
+    a.setSSH(inputs.id, true); b.setSSH(inputs.id, true)
+    await a.run()
+    const writes = api.writes
+    await assert.rejects(b.run(), /SSH 登录密码不同/)
+    assert.equal(api.writes, writes)
+    assert.equal(b.keychain.value, 'right')
+    await b.run({ type: 'sync', strategy: 'push' })
+    a.keychain.value = 'changed'
+    await assert.rejects(a.run(), /SSH 登录密码不同/)
+    const save = a.keychain.savePassword
+    a.keychain.savePassword = () => { throw new Error('sensitive details') }
+    await assert.rejects(a.run({ type: 'sync', strategy: 'pull' }), e => !e.message.includes('sensitive details'))
+    a.keychain.savePassword = save
+    await a.run({ type: 'sync', strategy: 'pull' })
+    assert.equal(a.keychain.value, 'right')
+    a.keychain.value = null
+    await a.run(); await b.run()
+    assert.equal(a.keychain.value, null)
+    assert.equal(b.keychain.value, 'right')
+})
+
+test('Vault 仅处理匹配的 SSH 登录密码，跳过通用密码、私钥口令、非 SSH 与锁定的后台读取', async () => {
+    const untouched = [
+        { type: 'ssh:key-passphrase', key: { hash: 'key' }, value: 'private' },
+        { type: 'ssh:password', key: { ...sshOptions, host: '' }, value: 'fallback' },
+        { type: 'ssh:password', key: { ...sshOptions, port: 1234 }, value: 'other' },
+    ]
+    const vault = {
+        isEnabled: () => true, isOpen: () => false, loads: 0, saves: 0,
+        async load() {
+            this.loads++
+            return { config: { original: true }, secrets: [...untouched, { type: 'ssh:password', key: sshOptions, value: 'login' }] }
+        },
+        async save(data) { this.saves++; this.saved = data }
+    }
+    const open = tabbyPasswords(() => sshProfiles, () => vault, () => assert.fail())
+    const profile = (port, fields) => ({ ...sshProfile, options: { ...sshOptions, port }, ...fields })
+    const config = { profiles: [sshProfile, sshProfile, profile(2200), profile(1234, { isTemplate: true }), profile(1234, { type: 'telnet' })] }
+    assert.equal(await open(config, true), null)
+    assert.equal(vault.loads, 0)
+    const storage = await open(config, false)
+    assert.deepEqual([...storage.saved.values()], ['login'])
+    assert.equal(storage.accounts.size, 2)
+    await storage.write(new Map([...storage.accounts.keys()].map(k => [k, 'new'])))
+    assert.equal(vault.saves, 1)
+    assert.deepEqual(vault.saved.config, { original: true })
+    assert.deepEqual(vault.saved.secrets.slice(0, 3), untouched)
+    assert.deepEqual(vault.saved.secrets.slice(3).map(s => s.value), ['new', 'new'])
+})
+
 test('新存档默认保留 30 个旧版本，绑定已有存档沿用云端数量', async () => {
     const api = cloud(), a = client(api)
     await a.connect(inputs)

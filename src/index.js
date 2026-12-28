@@ -1,10 +1,11 @@
 'use strict'
-const { Injectable, Inject, NgModule, NgZone } = require('@angular/core')
+const { Injectable, Inject, Injector, NgModule, NgZone } = require('@angular/core')
 const { CommonModule } = require('@angular/common')
 const { FormsModule } = require('@angular/forms')
-const { ConfigService, PlatformService, NotificationsService, BOOTSTRAP_DATA } = require('tabby-core')
+const { ConfigService, PlatformService, NotificationsService, ProfilesService, VaultService, BOOTSTRAP_DATA } = require('tabby-core')
 const { SettingsTabProvider } = require('tabby-settings')
 const { Sync } = require('./sync')
+const { tabbyPasswords } = require('./ssh')
 const { hash } = require('./model')
 const { checkUpdate, installUpdate } = require('./update')
 
@@ -17,7 +18,7 @@ function secureStorage() {
     return storage
 }
 class SyncService {
-    constructor(config, platform, notifications, zone, bootstrap) {
+    constructor(config, platform, notifications, zone, bootstrap, injector) {
         this.config = config
         this.pluginsPath = bootstrap.userPluginsPath
         this.zone = zone
@@ -30,7 +31,9 @@ class SyncService {
             protect: value => Buffer.from(secureStorage().encryptString(JSON.stringify(value))).toString('base64'),
             unlock: value => JSON.parse(secureStorage().decryptString(Buffer.from(value, 'base64')))
         }
-        this.sync = new Sync(config, this.device)
+        const passwords = tabbyPasswords(() => injector.get(ProfilesService), () => injector.get(VaultService),
+            () => injector.get(require('tabby-ssh').PasswordStorageService))
+        this.sync = new Sync(config, this.device, undefined, passwords)
         config.ready$.subscribe(() => {
             config.changed$.subscribe(() => { this.configHash = hash(this.sync.local()); this.schedule(2000) })
             window.addEventListener('focus', () => this.schedule(250))
@@ -96,6 +99,7 @@ Inject(PlatformService)(SyncService, undefined, 1)
 Inject(NotificationsService)(SyncService, undefined, 2)
 Inject(NgZone)(SyncService, undefined, 3)
 Inject(BOOTSTRAP_DATA)(SyncService, undefined, 4)
+Inject(Injector)(SyncService, undefined, 5)
 Injectable()(SyncService)
 
 const { settingsComponent } = require('./settings')
